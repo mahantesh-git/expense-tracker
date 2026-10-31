@@ -1,17 +1,58 @@
-FROM node:20-alpine
+# ==============================================================================
+# Production Dockerfile for Expense Tracker Backend Service
+# Multi-stage, non-root, minimal attack surface, Node.js 20 LTS Alpine image
+# ==============================================================================
 
-WORKDIR /app
+# ------------------------------------------------------------------------------
+# Stage 1: Dependency Installation
+# ------------------------------------------------------------------------------
+FROM node:20-alpine AS dependencies
 
-# Copy package files
-COPY package*.json ./
+WORKDIR /usr/src/app
 
-# Install dependencies (only required ones)
-RUN npm install
+# Copy dependency manifests
+COPY package.json package-lock.json ./
 
-# Copy application code
-COPY . .
+# Install only production dependencies cleanly and reproducibly
+RUN npm ci --omit=dev --ignore-scripts && \
+    npm cache clean --force
 
+# ------------------------------------------------------------------------------
+# Stage 2: Production Runner
+# ------------------------------------------------------------------------------
+FROM node:20-alpine AS runner
+
+# Label metadata
+LABEL maintainer="Expense tracker"
+LABEL description="Production Backend Engine For Expense tracker application"
+LABEL version="1.0.0"
+
+# Production environment defaults
+ENV NODE_ENV=production \
+    PORT=5000
+
+WORKDIR /usr/src/app
+
+# Copy production node_modules from dependencies stage with unprivileged ownership
+COPY --chown=node:node --from=dependencies /usr/src/app/node_modules ./node_modules
+
+# Copy package definition and application source code
+COPY --chown=node:node package.json ./
+COPY --chown=node:node server.js ./
+COPY --chown=node:node middleware ./middleware
+COPY --chown=node:node models ./models
+COPY --chown=node:node routes ./routes
+COPY --chown=node:node utils ./utils
+
+# Switch to standard unprivileged user provided by alpine
+USER node
+
+# Expose backend service port
 EXPOSE 5000
 
-# Start the server
+# Built-in health check using Node 20 native fetch (zero curl/wget footprint)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 5000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+# Direct exec form allows Node to receive OS signals (SIGTERM, SIGINT) directly
 CMD ["node", "server.js"]
