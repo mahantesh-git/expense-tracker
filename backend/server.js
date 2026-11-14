@@ -80,7 +80,7 @@ if (process.env.DEVELOPMENT_STATE=="true") {
 } else {
   console.log('DATABASE_STATE: production database');
   MONGODB_URI = process.env.PRODUCTION_DB;
-}
+}ṇ
 
 mongoose.connect(MONGODB_URI)
   .then(async () => {

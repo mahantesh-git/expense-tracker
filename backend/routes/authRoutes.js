@@ -37,7 +37,8 @@ router.post('/login', async (req, res) => {
       token: generateToken(user._id),
     });
   } catch (error) {
-    res.status(500).json({ message: 'Server error' });
+    console.log(error)
+    res.status(500).json({ message: error });
   }
 });
 

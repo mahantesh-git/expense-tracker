@@ -33,7 +33,7 @@ const BalancesPage = () => {
 
   const toggle = (key: string) => setExpanded(prev => ({ ...prev, [key]: !prev[key] }));
 
-  const balanceMap: Record<string, { username: string; net: number; transactions: { desc: string; amount: number; type: 'owes_you' | 'you_owe' }[] }> = {};
+  const balanceMap: Record<string, { username: string; net: number; transactions: { desc: string; amount: number; type: 'owes_you' | 'you_owe'; date?: string }[] }> = {};
 
   expenses.forEach(exp => {
     if (exp.payer._id === user?._id) {
@@ -41,7 +41,7 @@ const BalancesPage = () => {
         if (s.user?._id && s.user._id !== user?._id) {
           if (!balanceMap[s.user._id]) balanceMap[s.user._id] = { username: s.user.username, net: 0, transactions: [] };
           balanceMap[s.user._id].net += s.amountOwed;
-          balanceMap[s.user._id].transactions.push({ desc: exp.description, amount: s.amountOwed, type: 'owes_you' });
+          balanceMap[s.user._id].transactions.push({ desc: exp.description, amount: s.amountOwed, type: 'owes_you', date: exp.date });
         }
       });
     } else {
@@ -50,7 +50,7 @@ const BalancesPage = () => {
         const pid = exp.payer._id;
         if (!balanceMap[pid]) balanceMap[pid] = { username: exp.payer.username, net: 0, transactions: [] };
         balanceMap[pid].net -= mySplit.amountOwed;
-        balanceMap[pid].transactions.push({ desc: exp.description, amount: mySplit.amountOwed, type: 'you_owe' });
+        balanceMap[pid].transactions.push({ desc: exp.description, amount: mySplit.amountOwed, type: 'you_owe', date: exp.date });
       }
     }
   });
@@ -94,7 +94,34 @@ const BalancesPage = () => {
 
   const PersonRow = ({ uid, b, isPositive, type }: { uid: string; b: any; isPositive: boolean; type: 'owes_you' | 'you_owe' }) => {
     const isOpen = expanded[uid];
-    const relevant = b.transactions.filter((t: any) => t.type === type);
+
+    // Filter by transaction type ('owes_you' or 'you_owe') sorted newest first
+    const allRelevant = b.transactions
+      .filter((t: any) => t.type === type)
+      .sort((a: any, b: any) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+
+    // Only pick the active transactions that comprise the current outstanding amount (b.net)
+    const targetAmount = Math.round(Math.abs(b.net) * 100) / 100;
+    let remaining = targetAmount;
+    const activeTransactions: any[] = [];
+
+    for (const t of allRelevant) {
+      if (remaining <= 0.005) break;
+
+      if (t.amount <= remaining + 0.01) {
+        activeTransactions.push(t);
+        remaining = Math.round((remaining - t.amount) * 100) / 100;
+      } else {
+        // Transaction partially covered by previous settlements
+        activeTransactions.push({
+          ...t,
+          amount: remaining
+        });
+        remaining = 0;
+        break;
+      }
+    }
+
     const amtColor = isPositive ? 'var(--color-success)' : 'var(--color-danger)';
     const avatarColor = getAvatarColor(b.username);
 
@@ -114,7 +141,7 @@ const BalancesPage = () => {
             <div>
               <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{b.username}</p>
               <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                {relevant.length} {relevant.length === 1 ? 'transaction' : 'transactions'}
+                {activeTransactions.length} {activeTransactions.length === 1 ? 'transaction' : 'transactions'}
               </p>
             </div>
           </div>
@@ -131,13 +158,13 @@ const BalancesPage = () => {
 
         {isOpen && (
           <div className="accordion-open p-4 space-y-3" style={{ borderTop: '1px solid var(--border)', background: 'var(--bg-raised)' }}>
-            {relevant.map((t: any, i: number) => (
+            {activeTransactions.map((t: any, i: number) => (
               <div key={i} className="flex justify-between items-center bg-black/20 p-2.5 rounded-lg border border-white/5">
                 <p className="text-sm font-medium mr-4 truncate" style={{ color: 'var(--text-secondary)' }}>{t.desc}</p>
                 <p className="text-sm font-semibold shrink-0" style={{ color: amtColor }}>₹{t.amount.toFixed(2)}</p>
               </div>
             ))}
-            {relevant.length === 0 && (
+            {activeTransactions.length === 0 && (
               <p className="text-xs text-center py-2" style={{ color: 'var(--text-muted)' }}>No direct transactions.</p>
             )}
           </div>
