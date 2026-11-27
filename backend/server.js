@@ -59,16 +59,13 @@ app.use('/api/notifications', require('./routes/notificationRoutes'));
 app.get('/api/health', async (req, res) => {
   const dbState = mongoose.connection.readyState;
   const status = {
-    0: 'disconnected',
-    1: 'connected',
-    2: 'connecting',
-    3: 'disconnecting'
+    0: 'Offline',
+    1: 'Online',
+    2: 'Logging in',
+    3: 'Logging off'
   };
   return res.status(200).json({
-    message: 'server is health',
-    database: status[dbState] || 'unknown',
-    uptime: process.uptime()
-  });
+    message: status[dbState] || 'unknown'  });
 });
 
 // Database Connection
@@ -80,7 +77,7 @@ if (process.env.DEVELOPMENT_STATE=="true") {
 } else {
   console.log('DATABASE_STATE: production database');
   MONGODB_URI = process.env.PRODUCTION_DB;
-}ṇ
+}
 
 mongoose.connect(MONGODB_URI)
   .then(async () => {
