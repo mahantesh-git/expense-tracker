@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useAuth } from '../context/AuthContext';
 import { Button } from '../components/ui/Button';
 import api from '../utils/api';
 import { SkeletonStats, SkeletonRow } from '../components/ui/Skeleton';
@@ -70,7 +69,6 @@ const StatusBadge = ({ status }: { status: RequestStatus }) => {
 };
 
 const AdminDashboard = () => {
-  const { logout } = useAuth();
 
   const [users, setUsers] = useState<any[]>([]);
   const [requests, setRequests] = useState<any[]>([]);
@@ -267,13 +265,7 @@ const AdminDashboard = () => {
               </span>
             )}
           </div>
-          <button
-            onClick={logout}
-            className="text-xs sm:hidden transition-colors"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Sign Out
-          </button>
+          
         </div>
 
         {/* ── Search + Filters ── */}

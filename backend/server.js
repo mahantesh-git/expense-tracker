@@ -7,6 +7,7 @@ const helmet = require('helmet');
 const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const User = require('./models/User');
+const { protect } = require('./middleware/auth');
 
 dotenv.config();
 
@@ -56,6 +57,7 @@ app.use('/api/expenses', require('./routes/expenseRoutes'));
 app.use('/api/settlements', require('./routes/settlementRoutes'));
 app.use('/api/expense-requests', require('./routes/expenseRequestRoutes'));
 app.use('/api/notifications', require('./routes/notificationRoutes'));
+app.use('/api/personal', protect, require('./routes/personal.routes'));
 app.get('/api/health', async (req, res) => {
   const dbState = mongoose.connection.readyState;
   const status = {

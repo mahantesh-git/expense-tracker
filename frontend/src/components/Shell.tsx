@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   Download,
   Settings,
+  Wallet,
 } from 'lucide-react';
 
 // ─── Logo mark ────────────────────────────────────────────
@@ -47,6 +48,7 @@ const CLIENT_TABS = [
   { label: 'Requests', icon: FileText, path: '/client/requests' },
   { label: 'Balances', icon: Scale, path: '/client/balances' },
   { label: 'Activity', icon: Activity, path: '/client/paid' },
+  { label: 'Personal', icon: Wallet, path: '/personal' },
 ];
 
 // ─── Admin top nav links ──────────────────────────────────
@@ -54,12 +56,14 @@ const ADMIN_LINKS = [
   { label: 'Console', path: '/admin' },
   { label: 'Clients', path: '/admin/clients' },
   { label: 'Ledger', path: '/admin/ledger' },
+  { label: 'Personal', path: '/personal' },
 ];
 
 // ─── Sub-route back detection ─────────────────────────────
 const SUB_ROUTES = [
   '/admin/user/', '/admin/ledger', '/admin/clients',
   '/client/paid', '/client/charged', '/client/balances', '/client/requests', '/client/ledger',
+  '/personal/',
 ];
 
 // ─── Shell ────────────────────────────────────────────────
@@ -133,7 +137,8 @@ export const Shell = ({ children }: ShellProps) => {
   const isSubRoute = SUB_ROUTES.some(r => location.pathname.startsWith(r) && location.pathname !== '/admin');
 
   const handleBack = () => {
-    if (location.pathname.startsWith('/admin/user/')) navigate('/admin/clients');
+    if (location.pathname.startsWith('/personal/')) navigate('/personal');
+    else if (location.pathname.startsWith('/admin/user/')) navigate('/admin/clients');
     else if (isAdmin) navigate('/admin');
     else navigate('/client');
   };
@@ -328,9 +333,11 @@ export const Shell = ({ children }: ShellProps) => {
           {ADMIN_LINKS.map(link => {
             const Icon = link.path === '/admin'
               ? LayoutDashboard
-              : link.path.includes('clients')
-                ? Users
-                : BookOpen;
+              : link.path === '/personal'
+                ? Wallet
+                : link.path.includes('clients')
+                  ? Users
+                  : BookOpen;
             const isActive = link.path === '/admin'
               ? location.pathname === '/admin'
               : location.pathname.startsWith(link.path);

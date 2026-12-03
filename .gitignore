@@ -25,6 +25,8 @@ frontend/node_modules/
 dist/
 dist-ssr/
 frontend/dist/
+dev-dist/
+frontend/dev-dist/
 build/
 
 # Backend builds/tmp
@@ -54,6 +56,12 @@ data/
 
 # Local test files
 test/
+tests/
 
 # Database migration script
 backend/utils/migrateDB.js
+
+#planner folder
+planners/
+features plans/
+docs/plans/

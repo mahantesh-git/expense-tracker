@@ -12,6 +12,10 @@ import IWasChargedPage from './pages/IWasChargedPage';
 import BalancesPage from './pages/BalancesPage';
 import ClientRequestsPage from './pages/ClientRequestsPage';
 import ProfileSettingsPage from './pages/ProfileSettingsPage';
+import PersonalHome from './pages/personal/PersonalHome';
+import PersonalSetup from './pages/personal/Setup';
+import PersonalSectionDetail from './pages/personal/SectionDetail';
+import PersonalHistory from './pages/personal/History';
 import { InstallPrompt } from './components/InstallPrompt';
 import { Shell } from './components/Shell';
 import { startKeepAlive } from './utils/keepAlive';
@@ -107,6 +111,30 @@ const AppRoutes = () => {
         <Route path="/admin/settings" element={
           <PrivateRoute role="admin">
             <ProfileSettingsPage />
+          </PrivateRoute>
+        } />
+
+        <Route path="/personal" element={
+          <PrivateRoute>
+            <PersonalHome />
+          </PrivateRoute>
+        } />
+
+        <Route path="/personal/setup" element={
+          <PrivateRoute>
+            <PersonalSetup />
+          </PrivateRoute>
+        } />
+
+        <Route path="/personal/section/:sectionId" element={
+          <PrivateRoute>
+            <PersonalSectionDetail />
+          </PrivateRoute>
+        } />
+
+        <Route path="/personal/history" element={
+          <PrivateRoute>
+            <PersonalHistory />
           </PrivateRoute>
         } />
 
