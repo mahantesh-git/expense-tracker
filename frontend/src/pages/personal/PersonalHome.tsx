@@ -1,19 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  Plus,
-  History as HistoryIcon,
-  ArrowLeftRight,
-  Wallet,
-  Pencil,
-  CalendarPlus,
-} from 'lucide-react';
-import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import AnimatedNumber from '../../components/ui/AnimatedNumber';
-import { SkeletonStats } from '../../components/ui/Skeleton';
+import { MoreHorizontal } from 'lucide-react';
 import { personalApi } from '../../utils/personalApi';
+import { fmtCycleLabel, fmtInr } from '../../utils/formatters';
 import type { PersonalCycle, PersonalSection } from '../../types/personal';
+import { Button } from '../../components/ui/Button';
+import { ProgressBar } from '../../components/ui/Notebook';
 import { AddExpenseModal } from '../../components/personal/AddExpenseModal';
 import { TransferModal } from '../../components/personal/TransferModal';
 import { TopUpModal } from '../../components/personal/TopUpModal';
@@ -23,17 +15,19 @@ const PersonalHome: React.FC = () => {
   const navigate = useNavigate();
   const [cycle, setCycle] = useState<PersonalCycle | null>(null);
   const [loading, setLoading] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [showAddExpense, setShowAddExpense] = useState(false);
   const [showAddSection, setShowAddSection] = useState(false);
   const [topUpMode, setTopUpMode] = useState<'topup' | 'editTotal' | null>(null);
   const [transferTarget, setTransferTarget] = useState<PersonalSection | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const fetchCycle = useCallback(async () => {
     try {
       const current = await personalApi.getCurrentCycle();
       setCycle(current);
-    } catch (err) {
-      console.error('Failed to fetch personal cycle', err);
+    } catch {
+      // keep existing state
     } finally {
       setLoading(false);
     }
@@ -43,225 +37,247 @@ const PersonalHome: React.FC = () => {
     fetchCycle();
   }, [fetchCycle]);
 
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
   if (loading) {
     return (
-      <div className="p-4 md:p-6 w-full space-y-6">
-        <SkeletonStats count={4} />
+      <div className="nb-page">
+        <p className="text-[14px]" style={{ color: 'var(--muted)' }}>
+          Loading…
+        </p>
       </div>
     );
   }
 
   if (!cycle) {
     return (
-      <div className="p-4 md:p-6 w-full page-enter">
-        <Card accent className="text-center py-12 space-y-4">
-          <div
-            className="w-12 h-12 rounded-xl mx-auto flex items-center justify-center"
-            style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}
-          >
-            <Wallet size={22} />
-          </div>
-          <h1 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            Personal Budget
+      <div className="nb-page space-y-6">
+        <div>
+          <h1 className="text-[24px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
+            Personal budget
           </h1>
-          <p className="text-sm max-w-sm mx-auto" style={{ color: 'var(--text-secondary)' }}>
-            Private to you — admins cannot see this section. Enter your monthly total and split it into your own custom sections.
+          <p className="text-[15px] mt-2" style={{ color: 'var(--muted)' }}>
+            Private to you — admins cannot see this section. Set your monthly total and split it
+            into your own sections.
           </p>
-          <Button size="lg" onClick={() => navigate('/personal/setup')}>
-            Set up your first month
-          </Button>
-        </Card>
+        </div>
+        <Button size="lg" fullWidth onClick={() => navigate('/personal/setup')}>
+          Set up your first month
+        </Button>
       </div>
     );
   }
 
   const activeSections = cycle.sections.filter((s) => !s.archived);
+  const cycleLabel = fmtCycleLabel(cycle.label);
+  const overspent = cycle.summary.remaining < 0;
+  const remainingLabel = overspent ? `Overspent · ${cycleLabel}` : `Left to spend · ${cycleLabel}`;
+  const hasUnallocated = Math.abs(cycle.summary.unallocated) >= 0.01;
+  const heroSubtitle = hasUnallocated
+    ? `${fmtInr(cycle.summary.totalSpent)} spent of ${fmtInr(cycle.summary.total)} · ${fmtInr(
+        cycle.summary.unallocated
+      )} unallocated`
+    : `${fmtInr(cycle.summary.totalSpent)} spent of ${fmtInr(cycle.summary.total)}`;
 
   return (
-    <div className="p-4 md:p-6 w-full space-y-6 pb-24 page-enter">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="section-label">Personal · {cycle.label}</p>
-          <h1 className="text-2xl font-bold tracking-tight mt-0.5" style={{ color: 'var(--text-primary)' }}>
-            My Budget
-          </h1>
+    <div className="nb-page space-y-6">
+      {/* Eyebrow + Top-up + overflow */}
+      <div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[14px] font-medium" style={{ color: 'var(--muted)' }}>
+            {remainingLabel}
+          </span>
+          <div className="flex items-center gap-3 relative" ref={menuRef}>
+            <button
+              type="button"
+              onClick={() => setTopUpMode('topup')}
+              className="text-[14px] font-medium bg-transparent border-0 cursor-pointer p-0"
+              style={{ minHeight: 36, color: 'var(--muted)' }}
+            >
+              Top-up
+            </button>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Budget actions"
+              className="inline-flex items-center justify-center bg-transparent border-0 cursor-pointer p-0"
+              style={{ minWidth: 36, minHeight: 36, color: 'var(--muted)' }}
+            >
+              <MoreHorizontal size={20} />
+            </button>
+            {menuOpen && (
+              <div
+                className="absolute right-0 top-10 w-40 z-30 py-1"
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  border: '1px solid var(--line-strong)',
+                  borderRadius: 'var(--radius-btn)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setTopUpMode('editTotal');
+                  }}
+                  className="w-full text-left px-4 py-2.5 text-[14px] bg-transparent border-0 cursor-pointer"
+                  style={{ color: 'var(--ink)' }}
+                >
+                  Edit total
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigate('/personal/history');
+                  }}
+                  className="w-full text-left px-4 py-2.5 text-[14px] bg-transparent border-0 cursor-pointer"
+                  style={{ color: 'var(--ink)' }}
+                >
+                  History
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => setTopUpMode('topup')}>
-            <Plus size={14} /> Top-up
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => navigate('/personal/history')}>
-            <HistoryIcon size={14} /> History
-          </Button>
-        </div>
+
+        <p
+          className="tabular font-semibold mt-1"
+          style={{
+            fontSize: 'clamp(40px, 11vw, 52px)',
+            lineHeight: 1.05,
+            letterSpacing: '-0.03em',
+            color: 'var(--ink)',
+          }}
+        >
+          {fmtInr(overspent ? Math.abs(cycle.summary.remaining) : cycle.summary.remaining)}
+        </p>
+
+        <p
+          onClick={() => setTopUpMode('editTotal')}
+          className="text-[14px] tabular mt-2 cursor-pointer"
+          style={{ color: 'var(--muted)' }}
+        >
+          {heroSubtitle}
+        </p>
       </div>
 
-      {/* New cycle prompt */}
+      {activeSections.length > 0 && (
+        <Button size="lg" fullWidth onClick={() => setShowAddExpense(true)}>
+          Add expense
+        </Button>
+      )}
+
       {cycle.shouldPromptNewCycle && (
         <div
-          className="p-4 rounded-xl flex flex-wrap items-center justify-between gap-3"
-          style={{ background: 'var(--accent-dim)', border: '1px solid var(--accent)' }}
+          className="py-3 flex items-center justify-between gap-3"
+          style={{
+            borderTop: '1px solid var(--line)',
+            borderBottom: '1px solid var(--line)',
+          }}
         >
-          <div className="flex items-center gap-2.5">
-            <CalendarPlus size={18} style={{ color: 'var(--accent)' }} />
-            <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-              Your cycle ({cycle.label}) has ended. Start a new month?
-            </p>
-          </div>
+          <p className="text-[14px]" style={{ color: 'var(--ink)' }}>
+            Cycle ({cycleLabel}) has ended. Start a new month?
+          </p>
           <Button size="sm" onClick={() => navigate('/personal/setup')}>
-            Start new month
+            New month
           </Button>
         </div>
       )}
 
-      {/* Top Summary Card */}
-      <Card accent>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div>
-            <div className="flex items-center gap-1.5">
-              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Total</p>
-              <button
-                type="button"
-                onClick={() => setTopUpMode('editTotal')}
-                style={{ color: 'var(--text-muted)' }}
-                title="Edit total"
-              >
-                <Pencil size={11} />
-              </button>
-            </div>
-            <p className="text-xl font-bold mt-1" style={{ color: 'var(--text-primary)' }}>
-              <AnimatedNumber value={cycle.summary.total} prefix="₹" duration={450} />
-            </p>
-          </div>
-
-          <div>
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Spent</p>
-            <p className="text-xl font-bold mt-1" style={{ color: 'var(--text-primary)' }}>
-              <AnimatedNumber value={cycle.summary.totalSpent} prefix="₹" duration={450} />
-            </p>
-          </div>
-
-          <div>
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Remaining</p>
-            <p
-              className="text-xl font-bold mt-1"
-              style={{
-                color: cycle.summary.remaining < 0 ? 'var(--color-danger)' : 'var(--color-success)',
-              }}
-            >
-              <AnimatedNumber value={cycle.summary.remaining} prefix="₹" duration={450} />
-            </p>
-          </div>
-
-          <div>
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unallocated</p>
-            <p className="text-xl font-bold mt-1" style={{ color: 'var(--color-warning)' }}>
-              <AnimatedNumber value={cycle.summary.unallocated} prefix="₹" duration={450} />
-            </p>
-          </div>
-        </div>
-      </Card>
-
-      {/* Sections */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+      {/* Sections list */}
+      <div className="pt-2">
+        <div className="flex items-center justify-between gap-3 pb-2">
+          <h2 className="text-[15px] font-semibold" style={{ color: 'var(--ink)' }}>
             Sections ({activeSections.length})
           </h2>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-4">
             {activeSections.length >= 2 && (
-              <Button variant="ghost" size="sm" onClick={() => setTransferTarget(activeSections[0])}>
-                <ArrowLeftRight size={13} /> Move money
-              </Button>
+              <button
+                type="button"
+                onClick={() => setTransferTarget(activeSections[0])}
+                className="text-[14px] font-medium bg-transparent border-0 cursor-pointer p-0"
+                style={{ minHeight: 36, color: 'var(--muted)' }}
+              >
+                Move
+              </button>
             )}
-            <Button variant="secondary" size="sm" onClick={() => setShowAddSection(true)}>
-              <Plus size={13} /> Add section
-            </Button>
+            <button
+              type="button"
+              onClick={() => setShowAddSection(true)}
+              className="text-[14px] font-medium bg-transparent border-0 cursor-pointer p-0"
+              style={{ minHeight: 36, color: 'var(--muted)' }}
+            >
+              Add section
+            </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
-          {activeSections.map((sec) => {
-            const barPct = Math.min(100, Math.max(0, sec.usedPct));
-            return (
-              <div
-                key={sec._id}
-                onClick={() => navigate(`/personal/section/${sec._id}`)}
-                className="glass-panel card-hover p-4 cursor-pointer space-y-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="w-3 h-3 rounded-full shrink-0"
-                      style={{ background: sec.color }}
-                    />
-                    <p className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                      {sec.name}
-                    </p>
-                  </div>
-                  <span
-                    className="text-sm font-bold shrink-0"
-                    style={{ color: sec.overspent ? 'var(--color-danger)' : 'var(--color-success)' }}
-                  >
-                    {sec.overspent
-                      ? `−₹${Math.abs(sec.remaining).toFixed(2)}`
-                      : `₹${sec.remaining.toFixed(2)} left`}
-                  </span>
-                </div>
+        <div className="nb-divider" />
 
-                {/* Progress bar */}
-                <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-raised)' }}>
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${barPct}%`,
-                      background: sec.overspent ? 'var(--color-danger)' : sec.color,
-                    }}
-                  />
-                </div>
+        {activeSections.map((sec) => {
+          const pct = Math.min(1, Math.max(0, sec.usedPct / 100));
+          const exhausted = !sec.overspent && sec.remaining <= 0.005;
+          const rightText = sec.overspent
+            ? `−${fmtInr(Math.abs(sec.remaining))} over`
+            : `${fmtInr(sec.remaining)} left`;
 
-                <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  <span>
-                    ₹{sec.spent.toFixed(2)} / ₹{sec.allocated.toFixed(2)}
-                  </span>
-                  <span>{sec.usedPct}%</span>
-                </div>
-
-                {sec.overspent && activeSections.length >= 2 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setTransferTarget(sec);
-                    }}
-                    className="w-full py-1.5 px-3 rounded-lg text-xs font-medium text-center transition-colors"
-                    style={{
-                      background: 'rgba(248,113,113,0.12)',
-                      color: 'var(--color-danger)',
-                      border: '1px solid rgba(248,113,113,0.3)',
-                    }}
-                  >
-                    Move ₹{Math.abs(sec.remaining).toFixed(2)} from another section
-                  </button>
-                )}
+          return (
+            <div
+              key={sec._id}
+              onClick={() => navigate(`/personal/section/${sec._id}`)}
+              className="py-4 cursor-pointer space-y-2"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-[15px] font-semibold" style={{ color: 'var(--ink)' }}>
+                  {sec.name}
+                </p>
+                <span
+                  className="text-[15px] font-semibold tabular shrink-0"
+                  style={{ color: exhausted ? 'var(--muted)' : 'var(--ink)' }}
+                >
+                  {rightText}
+                </span>
               </div>
-            );
-          })}
-        </div>
-      </div>
 
-      {/* Floating + Expense button */}
-      {activeSections.length > 0 && (
-        <button
-          type="button"
-          onClick={() => setShowAddExpense(true)}
-          className="fixed bottom-20 md:bottom-8 right-5 z-40 flex items-center gap-2 px-4 py-3 rounded-full text-sm font-semibold text-white shadow-lg transition-transform active:scale-95"
-          style={{ background: 'var(--accent)' }}
-        >
-          <Plus size={18} /> Expense
-        </button>
-      )}
+              <ProgressBar fraction={pct} muted={exhausted} />
+
+              <div
+                className="flex items-center justify-between text-[13px] tabular"
+                style={{ color: 'var(--muted)' }}
+              >
+                <span>
+                  {fmtInr(sec.spent)} of {fmtInr(sec.allocated)}
+                </span>
+                <span>{sec.overspent ? `${sec.usedPct}% · over budget` : `${sec.usedPct}%`}</span>
+              </div>
+
+              {sec.overspent && activeSections.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTransferTarget(sec);
+                  }}
+                  className="text-[14px] font-medium bg-transparent border-0 cursor-pointer p-0 pt-1"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  Move {fmtInr(Math.abs(sec.remaining))} from another section
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
       {showAddExpense && (
         <AddExpenseModal

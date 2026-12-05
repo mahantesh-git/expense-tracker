@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -28,154 +29,92 @@ const Login = () => {
   };
 
   return (
-    <div className="min-h-screen flex" style={{ backgroundColor: 'var(--bg-base)' }}>
-
-      {/* ── Left Brand Panel (desktop only) ── */}
-      <div
-        className="hidden lg:flex flex-col justify-between w-[44%] p-12 relative overflow-hidden"
-        style={{ background: 'linear-gradient(160deg, #1a0810 0%, #0c0809 50%, #140d0e 100%)' }}
-      >
-        {/* Animated glow orbs */}
-        <div
-          className="absolute top-1/4 -left-16 w-64 h-64 rounded-full pointer-events-none"
-          style={{
-            background: 'radial-gradient(circle, var(--accent) 0%, transparent 70%)',
-            opacity: 0.12,
-            animation: 'loginGlow 4s ease-in-out infinite',
-          }}
-        />
-        <div
-          className="absolute bottom-1/3 right-0 w-48 h-48 rounded-full pointer-events-none"
-          style={{
-            background: 'radial-gradient(circle, var(--accent) 0%, transparent 70%)',
-            opacity: 0.08,
-            animation: 'loginGlow 6s ease-in-out infinite reverse',
-          }}
-        />
-
-        {/* Logo */}
-        <div className="flex items-center gap-3 relative z-10">
-          <div
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold text-lg"
+    <div
+      className="min-h-screen flex items-center justify-center"
+      style={{
+        backgroundColor: 'var(--bg)',
+        color: 'var(--ink)',
+        padding: 'var(--s-24) var(--page-pad)',
+      }}
+    >
+      <div className="w-full max-w-[400px]">
+        <div className="flex items-center gap-3 mb-6">
+          <span
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[16px] font-semibold"
             style={{
-              background: 'linear-gradient(135deg, var(--accent) 0%, #a02840 100%)',
-              boxShadow: '0 0 24px var(--accent-dim)',
+              border: '1px solid var(--line-strong)',
+              color: 'var(--ink)',
             }}
           >
             ₹
-          </div>
-          <span className="font-semibold text-base tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          </span>
+          <span className="text-[16px] font-semibold" style={{ color: 'var(--ink)' }}>
             Expense Tracker
           </span>
         </div>
 
-        {/* Center headline */}
-        <div className="relative z-10 space-y-5">
-          <div
-            className="inline-block px-3 py-1 rounded-full text-xs font-semibold tracking-widest uppercase"
-            style={{ background: 'var(--accent-dim)', color: 'var(--accent)', border: '1px solid rgba(224,61,82,0.3)' }}
-          >
-            Private Access
-          </div>
-          <h1 className="text-4xl font-bold leading-tight" style={{ color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-            Track expenses.<br />
-            <span style={{ color: 'var(--accent)' }}>Stay balanced.</span>
-          </h1>
-          <p className="text-sm leading-relaxed max-w-xs" style={{ color: 'var(--text-secondary)' }}>
-            A unified workspace to manage shared expenses, approve requests, and settle balances across your team.
-          </p>
-        </div>
+        <h1
+          className="text-[34px] font-semibold leading-tight"
+          style={{ color: 'var(--ink)', letterSpacing: '-0.02em' }}
+        >
+          Sign in
+        </h1>
+        <p className="text-[15px] mt-1 mb-8" style={{ color: 'var(--muted)' }}>
+          Shared expenses and personal monthly budgets in one quiet notebook.
+        </p>
 
-        {/* Bottom tagline */}
-        <div className="relative z-10 flex items-center gap-3">
-          <div className="h-px flex-1" style={{ background: 'var(--border)' }} />
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Secure · Private · Fast</p>
-          <div className="h-px flex-1" style={{ background: 'var(--border)' }} />
-        </div>
-      </div>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Input
+            label="Username"
+            placeholder="Enter username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoFocus
+            required
+            autoComplete="username"
+          />
 
-      {/* ── Right Form Panel ── */}
-      <div className="flex-1 flex flex-col items-center justify-center p-6 lg:p-12">
-
-        {/* Mobile logo */}
-        <div className="flex items-center gap-3 mb-10 lg:hidden">
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center text-white font-bold text-base"
-            style={{ background: 'linear-gradient(135deg, var(--accent) 0%, #a02840 100%)' }}
-          >
-            ₹
-          </div>
-          <span className="font-semibold text-sm" style={{ color: 'var(--text-primary)' }}>Expense Tracker</span>
-        </div>
-
-        <div className="w-full max-w-sm">
-          <div className="mb-8">
-            <h2 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-              Welcome back
-            </h2>
-            <p className="text-sm mt-1.5" style={{ color: 'var(--text-secondary)' }}>
-              Sign in to your account to continue
-            </p>
+          <div className="relative">
+            <Input
+              label="Password"
+              type={showPassword ? 'text' : 'password'}
+              placeholder="Enter password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              autoComplete="current-password"
+              className="pr-11"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-2 bottom-1 inline-flex items-center justify-center bg-transparent border-0 cursor-pointer"
+              style={{ width: 40, height: 38, color: 'var(--muted)' }}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
           </div>
 
           {error && (
             <div
-              className="mb-5 p-3 rounded-lg text-sm flex items-start gap-2.5"
-              style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.25)', color: 'var(--color-danger)' }}
+              className="p-3 text-[14px]"
+              style={{
+                border: '1px solid var(--line-strong)',
+                borderRadius: 'var(--radius-btn)',
+                color: 'var(--ink)',
+              }}
             >
-              <span className="mt-0.5 shrink-0">⚠</span>
               {error}
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <Input
-              label="Username"
-              placeholder="Enter your username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoFocus
-              required
-              autoComplete="username"
-            />
-
-            <div className="relative">
-              <Input
-                label="Password"
-                type={showPassword ? 'text' : 'password'}
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(p => !p)}
-                className="absolute right-3 bottom-2 text-xs transition-colors"
-                style={{ color: 'var(--text-muted)' }}
-                onMouseEnter={e => (e.currentTarget.style.color = 'var(--text-secondary)')}
-                onMouseLeave={e => (e.currentTarget.style.color = 'var(--text-muted)')}
-              >
-                {showPassword ? 'Hide' : 'Show'}
-              </button>
-            </div>
-
-            <Button
-              type="submit"
-              className="w-full mt-2"
-              size="lg"
-              loading={loading}
-              disabled={loading}
-            >
-              Sign In
+          <div className="pt-2">
+            <Button type="submit" size="lg" fullWidth loading={loading}>
+              Sign in
             </Button>
-          </form>
-
-          <p className="mt-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-            Access restricted to authorized users only.
-          </p>
-        </div>
+          </div>
+        </form>
       </div>
     </div>
   );

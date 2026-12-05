@@ -1,160 +1,167 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Card } from '../components/ui/Card';
-import { Button } from '../components/ui/Button';
-import { SkeletonRow } from '../components/ui/Skeleton';
+import { useAuth } from '../context/AuthContext';
 import api from '../utils/api';
-
-const statusConfig: Record<string, { label: string; dot: string; text: string; bg: string }> = {
-  pending:  { label: 'Pending',  dot: 'bg-amber-400',  text: 'text-amber-400',  bg: 'bg-amber-400/10 border-amber-400/30' },
-  approved: { label: 'Approved', dot: 'bg-emerald-400', text: 'text-emerald-400', bg: 'bg-emerald-400/10 border-emerald-400/30' },
-  rejected: { label: 'Rejected', dot: 'bg-red-400',     text: 'text-red-400',    bg: 'bg-red-400/10 border-red-400/30' },
-};
+import { cleanItemName, fmtInr, fmtNotebookDate } from '../utils/formatters';
+import { Button } from '../components/ui/Button';
+import { Chip } from '../components/ui/Chip';
+import { Amount } from '../components/ui/Amount';
+import { Sheet } from '../components/ui/Sheet';
+import { HeroMetric, StatusBadge } from '../components/ui/Notebook';
+import { AddExpenseSheet, type PeerUser } from '../components/AddExpenseSheet';
 
 const ClientRequestsPage = () => {
+  const { user } = useAuth();
   const [requests, setRequests] = useState<any[]>([]);
+  const [peers, setPeers] = useState<PeerUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
-  const fetchRequests = useCallback(async () => {
+  const fetchRequests = useCallback(async (includePeers = false) => {
     try {
-      const res = await api.get('/expense-requests');
-      setRequests(res.data);
-    } catch (error) {
-      console.error('Failed to fetch requests', error);
+      if (includePeers) {
+        const [reqRes, peerRes] = await Promise.all([
+          api.get('/expense-requests'),
+          api.get('/auth/peers'),
+        ]);
+        setRequests(reqRes.data || []);
+        setPeers((peerRes.data || []).filter((u: any) => u._id !== user?._id));
+      } else {
+        const res = await api.get('/expense-requests');
+        setRequests(res.data || []);
+      }
+    } catch {
+      // ignore poll error
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user?._id]);
 
-  useEffect(() => { 
-    fetchRequests(); 
-    const interval = setInterval(fetchRequests, 10000); // Auto-refresh every 10s
+  useEffect(() => {
+    fetchRequests(true);
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchRequests(false);
+    }, 45000);
     return () => clearInterval(interval);
   }, [fetchRequests]);
 
-  const handleCancel = async (id: string) => {
-    if (!confirm('Cancel this expense request?')) return;
+  const confirmCancel = async () => {
+    if (!confirmCancelId) return;
+    const id = confirmCancelId;
     setCancellingId(id);
     try {
       await api.delete(`/expense-requests/${id}`);
-      setRequests(prev => prev.filter(r => r._id !== id));
-    } catch (error: any) {
-      alert(error?.response?.data?.message || 'Failed to cancel request');
+      setRequests((prev) => prev.filter((r) => r._id !== id));
+      setConfirmCancelId(null);
     } finally {
       setCancellingId(null);
     }
   };
 
-  const filtered = filter === 'all' ? requests : requests.filter(r => r.status === filter);
-
+  const pendingList = requests.filter((r) => r.status === 'pending');
+  const pendingTotal = pendingList.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
   const counts = {
     all: requests.length,
-    pending: requests.filter(r => r.status === 'pending').length,
-    approved: requests.filter(r => r.status === 'approved').length,
-    rejected: requests.filter(r => r.status === 'rejected').length,
+    pending: pendingList.length,
+    approved: requests.filter((r) => r.status === 'approved').length,
+    rejected: requests.filter((r) => r.status === 'rejected').length,
   };
 
-  return (
-    <div className="p-4 md:p-6 space-y-6 w-full page-enter">
-      <div className="mb-2">
-        <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>Expense Requests</h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>Track submitted requests</p>
-      </div>
+  const filtered = filter === 'all' ? requests : requests.filter((r) => r.status === filter);
+  const heroSubtitle =
+    counts.pending > 0
+      ? `${counts.pending} pending · ${counts.all} total requests`
+      : `No requests waiting · ${counts.approved} approved · ${counts.rejected} rejected`;
 
-      {/* Filter Tabs */}
-      <div className="flex gap-2 flex-wrap">
-        {(['all', 'pending', 'approved', 'rejected'] as const).map(f => (
-          <button
+  return (
+    <div className="nb-page space-y-6">
+      <HeroMetric label="Pending approval" amount={pendingTotal} subtitle={heroSubtitle} />
+
+      <Button size="lg" fullWidth onClick={() => setSheetOpen(true)}>
+        Add expense
+      </Button>
+
+      <div className="flex flex-wrap gap-2">
+        {(['all', 'pending', 'approved', 'rejected'] as const).map((f) => (
+          <Chip
             key={f}
+            label={`${f.charAt(0).toUpperCase() + f.slice(1)} (${counts[f]})`}
+            selected={filter === f}
             onClick={() => setFilter(f)}
-            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors border ${
-              filter === f
-                ? 'bg-zinc-100 text-zinc-900 border-zinc-100'
-                : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:border-zinc-600 hover:text-zinc-200'
-            }`}
-          >
-            {f.charAt(0).toUpperCase() + f.slice(1)}
-            <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[11px] ${
-              filter === f ? 'bg-zinc-800 text-zinc-200' : 'bg-zinc-800 text-zinc-500'
-            }`}>
-              {counts[f]}
-            </span>
-          </button>
+          />
         ))}
       </div>
 
-      {/* Request List */}
       {loading ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map(i => <SkeletonRow key={i} />)}
-        </div>
+        <p className="text-[14px] py-8" style={{ color: 'var(--muted)' }}>
+          Loading…
+        </p>
       ) : filtered.length === 0 ? (
-        <Card>
-          <div className="text-center py-10">
-            <p className="text-4xl mb-3">📋</p>
-            <p className="text-zinc-400 text-sm">
-              {filter === 'all' ? 'No expense requests yet.' : `No ${filter} requests.`}
-            </p>
-          </div>
-        </Card>
+        <p className="text-[14px] py-8" style={{ color: 'var(--muted)' }}>
+          {filter === 'all' ? 'No expense requests yet.' : `No ${filter} requests.`}
+        </p>
       ) : (
-        <div className="space-y-3">
-          {filtered.map(req => {
-            const cfg = statusConfig[req.status];
+        <div>
+          <div className="nb-divider" />
+          {filtered.map((req) => {
+            const splitSum = (req.splits || []).reduce(
+              (acc: number, s: any) => acc + (s.amountOwed || 0),
+              0
+            );
+            const yourShare = Math.max(0, (req.amount || 0) - splitSum);
+            const splitParts = (req.splits || [])
+              .map((s: any) => `${s.user?.username || 'Unknown'} ${fmtInr(s.amountOwed || 0)}`)
+              .join(', ');
+            const splitLine =
+              yourShare > 0.01 && splitParts
+                ? `Your share ${fmtInr(yourShare)} · ${splitParts}`
+                : splitParts;
+
             return (
-              <div key={req._id} className="p-4 bg-zinc-900 rounded-xl border border-zinc-800 space-y-3">
+              <div
+                key={req._id}
+                className="py-4 space-y-2"
+                style={{ borderBottom: '1px solid var(--line)' }}
+              >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-semibold text-zinc-100 truncate">{req.description}</p>
-                      <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${cfg.bg} ${cfg.text}`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
-                        {cfg.label}
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-500 mt-0.5">
-                      {new Date(req.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                      {' · '}
-                      {req.splitType === 'equal' ? 'Equal split' : 'Custom split'}
+                  <div className="min-w-0">
+                    <p className="text-[15px] font-medium" style={{ color: 'var(--ink)' }}>
+                      {cleanItemName(req.description)}
+                    </p>
+                    <p className="text-[13px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                      {fmtNotebookDate(req.createdAt)} ·{' '}
+                      {req.splitType === 'equal' ? 'Equally' : 'Custom'}
                     </p>
                   </div>
-                  <p className="text-lg font-bold text-zinc-100 shrink-0">₹{req.amount.toFixed(2)}</p>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <Amount amount={req.amount} />
+                    <StatusBadge status={req.status} />
+                  </div>
                 </div>
 
-                {/* Split breakdown */}
-                {req.splits && req.splits.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {req.splits.map((s: any, idx: number) => (
-                      <span key={idx} className="text-[11px] bg-zinc-800 px-2 py-1 rounded-md text-zinc-400">
-                        {s.user?.username}: <span className="text-zinc-200 font-medium">₹{s.amountOwed.toFixed(2)}</span>
-                      </span>
-                    ))}
-                  </div>
+                {splitLine && (
+                  <p className="text-[12px] tabular" style={{ color: 'var(--muted)' }}>
+                    {splitLine}
+                  </p>
                 )}
 
-                {/* Admin note on rejection */}
                 {req.status === 'rejected' && req.adminNote && (
-                  <div className="flex gap-2 p-2.5 rounded-lg bg-red-900/20 border border-red-900/40">
-                    <span className="text-red-400 text-xs mt-0.5">⚠</span>
-                    <div>
-                      <p className="text-[11px] font-medium text-red-400">Admin Note</p>
-                      <p className="text-xs text-red-300 mt-0.5">{req.adminNote}</p>
-                    </div>
-                  </div>
+                  <p className="text-[12px]" style={{ color: 'var(--muted)' }}>
+                    Note: {req.adminNote}
+                  </p>
                 )}
 
-                {/* Cancel button for pending */}
                 {req.status === 'pending' && (
-                  <div className="flex justify-end">
+                  <div className="pt-1">
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleCancel(req._id)}
+                      onClick={() => setConfirmCancelId(req._id)}
                       disabled={cancellingId === req._id}
-                      className="text-red-400 hover:text-red-300 hover:bg-red-400/10 text-xs"
                     >
-                      {cancellingId === req._id ? 'Cancelling…' : 'Cancel Request'}
+                      {cancellingId === req._id ? 'Cancelling…' : 'Cancel request'}
                     </Button>
                   </div>
                 )}
@@ -163,6 +170,39 @@ const ClientRequestsPage = () => {
           })}
         </div>
       )}
+
+      <Sheet
+        open={confirmCancelId !== null}
+        onClose={() => setConfirmCancelId(null)}
+        title="Cancel request?"
+      >
+        <p className="text-[14px] mb-6" style={{ color: 'var(--muted)' }}>
+          Withdraw this pending expense request before an admin reviews it.
+        </p>
+        <div className="flex gap-3">
+          <Button
+            variant="secondary"
+            fullWidth
+            onClick={() => setConfirmCancelId(null)}
+          >
+            Keep
+          </Button>
+          <Button
+            fullWidth
+            loading={cancellingId !== null}
+            onClick={confirmCancel}
+          >
+            Withdraw
+          </Button>
+        </div>
+      </Sheet>
+
+      <AddExpenseSheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        peers={peers}
+        onSubmitted={() => fetchRequests(false)}
+      />
     </div>
   );
 };

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
-import { Card } from '../../components/ui/Card';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { personalApi } from '../../utils/personalApi';
+import { fmtCycleLabel, fmtInr } from '../../utils/formatters';
 import type { CycleListItem, PersonalCycle } from '../../types/personal';
+import { ProgressBar } from '../../components/ui/Notebook';
 
 const History: React.FC = () => {
   const [cycles, setCycles] = useState<CycleListItem[]>([]);
@@ -30,80 +31,86 @@ const History: React.FC = () => {
   };
 
   return (
-    <div className="p-4 md:p-6 w-full space-y-5 page-enter">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-          Budget History
-        </h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
-          Past cycles and section breakdowns
-        </p>
-      </div>
+    <div className="nb-page space-y-6">
+      <h1 className="text-[24px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
+        Budget history
+      </h1>
 
       {loading ? (
-        <p className="text-sm" style={{ color: 'var(--text-muted)' }}>Loading…</p>
+        <p className="text-[14px]" style={{ color: 'var(--muted)' }}>
+          Loading…
+        </p>
       ) : cycles.length === 0 ? (
-        <Card>
-          <p className="text-sm text-center py-6" style={{ color: 'var(--text-muted)' }}>
-            No cycles recorded yet.
-          </p>
-        </Card>
+        <p className="text-[14px]" style={{ color: 'var(--muted)' }}>
+          No cycles recorded yet.
+        </p>
       ) : (
-        <div className="space-y-3">
+        <div>
+          <div className="nb-divider" />
           {cycles.map((c) => {
             const isOpen = expandedId === c._id;
             const detail = details[c._id];
+            const remLabel =
+              c.remaining < 0
+                ? `−${fmtInr(Math.abs(c.remaining))}`
+                : `${fmtInr(c.remaining)} left`;
+
             return (
-              <Card key={c._id} className="space-y-3">
+              <div key={c._id} style={{ borderBottom: '1px solid var(--line)' }}>
                 <button
                   type="button"
                   onClick={() => toggleExpand(c._id)}
-                  className="w-full flex items-center justify-between text-left"
+                  className="w-full py-4 flex items-center justify-between gap-3 text-left bg-transparent border-0 cursor-pointer"
+                  style={{ minHeight: 44 }}
                 >
-                  <div>
-                    <p className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {c.label}
+                  <div className="min-w-0">
+                    <p className="text-[15px] font-semibold" style={{ color: 'var(--ink)' }}>
+                      {fmtCycleLabel(c.label)}
                     </p>
-                    <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                      Spent ₹{c.totalSpent.toFixed(2)} of ₹{c.totalAmount.toFixed(2)} · {c.sectionCount} sections
+                    <p className="text-[13px] tabular mt-0.5" style={{ color: 'var(--muted)' }}>
+                      {fmtInr(c.totalSpent)} of {fmtInr(c.totalAmount)} · {c.sectionCount} sections
                     </p>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span
-                      className="text-sm font-bold"
-                      style={{ color: c.remaining < 0 ? 'var(--color-danger)' : 'var(--color-success)' }}
-                    >
-                      ₹{c.remaining.toFixed(2)} left
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[14px] font-semibold tabular" style={{ color: 'var(--ink)' }}>
+                      {remLabel}
                     </span>
-                    <ChevronDown
-                      size={16}
-                      style={{
-                        color: 'var(--text-muted)',
-                        transform: isOpen ? 'rotate(180deg)' : 'none',
-                        transition: 'transform 0.18s ease',
-                      }}
-                    />
+                    {isOpen ? (
+                      <ChevronUp size={16} style={{ color: 'var(--muted)' }} />
+                    ) : (
+                      <ChevronDown size={16} style={{ color: 'var(--muted)' }} />
+                    )}
                   </div>
                 </button>
 
-                {isOpen && detail && (
-                  <div className="pt-3 border-t space-y-2" style={{ borderColor: 'var(--border)' }}>
-                    {detail.sections.map((s) => (
-                      <div key={s._id} className="flex items-center justify-between text-xs py-1">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full" style={{ background: s.color }} />
-                          <span style={{ color: 'var(--text-primary)' }}>
-                            {s.name} {s.archived ? '(archived)' : ''}
-                          </span>
-                        </div>
-                        <span style={{ color: 'var(--text-secondary)' }}>
-                          ₹{s.spent.toFixed(2)} / ₹{s.allocated.toFixed(2)}
-                        </span>
-                      </div>
-                    ))}
+                {isOpen && (
+                  <div className="pb-4 pt-2 space-y-3" style={{ borderTop: '1px solid var(--line)' }}>
+                    {!detail ? (
+                      <p className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                        Loading breakdown…
+                      </p>
+                    ) : (
+                      detail.sections.map((s) => {
+                        const frac = s.allocated > 0 ? Math.min(1, s.spent / s.allocated) : 0;
+                        return (
+                          <div key={s._id} className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[13px]">
+                              <span style={{ color: 'var(--ink)' }}>
+                                {s.name}
+                                {s.archived ? ' (archived)' : ''}
+                              </span>
+                              <span className="tabular" style={{ color: 'var(--muted)' }}>
+                                {fmtInr(s.spent)} / {fmtInr(s.allocated)}
+                              </span>
+                            </div>
+                            <ProgressBar fraction={frac} muted={!s.overspent && s.remaining <= 0.005} />
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 )}
-              </Card>
+              </div>
             );
           })}
         </div>

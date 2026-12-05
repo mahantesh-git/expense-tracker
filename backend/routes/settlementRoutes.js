@@ -4,6 +4,7 @@ const Settlement = require('../models/Settlement');
 const { protect, admin } = require('../middleware/auth');
 const { sendEmail } = require('../utils/sendEmail');
 const User = require('../models/User');
+const { parseLimit, buildCursorFilter } = require('../services/ledgerSummary');
 
 // @route   POST /api/settlements
 // @desc    Record a settlement (payment)
@@ -46,22 +47,53 @@ router.post('/', protect, admin, async (req, res) => {
 });
 
 // @route   GET /api/settlements
-// @desc    Get all settlements
+// @desc    Get settlements (supports optional ?limit=25&before=&seenIds=)
 // @access  Private (Admin gets all, Client gets their own)
 router.get('/', protect, async (req, res) => {
   try {
-    const filter = req.user.role === 'admin'
-      ? {}
-      : { $or: [{ payer: req.user._id }, { receiver: req.user._id }] };
+    const limit = parseLimit(req.query.limit, 25, 1000);
+    const cursorClause = buildCursorFilter(req.query.before, req.query.seenIds);
 
-    const settlements = await Settlement
-      .find(filter)
-      .sort({ date: -1 })
+    const clauses = [];
+    if (req.user.role !== 'admin') {
+      clauses.push({ $or: [{ payer: req.user._id }, { receiver: req.user._id }] });
+    }
+    if (cursorClause) {
+      clauses.push(cursorClause);
+    }
+
+    const filter = clauses.length === 0 ? {} : (clauses.length === 1 ? clauses[0] : { $and: clauses });
+    const query = Settlement.find(filter).sort({ date: -1, _id: -1 });
+    if (limit !== null) {
+      query.limit(limit + 1);
+    }
+
+    const docs = await query
       .populate('payer', 'username')
       .populate('receiver', 'username')
       .lean();
 
-    res.json(settlements);
+    if (limit === null) {
+      return res.json(docs);
+    }
+
+    const hasMore = docs.length > limit;
+    const items = hasMore ? docs.slice(0, limit) : docs;
+    const lastDate = items.length > 0
+      ? new Date(items[items.length - 1].date || items[items.length - 1].createdAt).toISOString()
+      : null;
+    const seenIds = lastDate
+      ? items
+          .filter((d) => new Date(d.date || d.createdAt).toISOString() === lastDate)
+          .map((d) => String(d._id))
+      : [];
+
+    res.json({
+      items,
+      hasMore,
+      nextCursor: hasMore ? lastDate : null,
+      seenIds: hasMore ? seenIds : [],
+    });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
   }

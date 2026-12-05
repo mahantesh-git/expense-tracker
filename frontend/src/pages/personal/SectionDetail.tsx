@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Plus, Trash2, Pencil, ArrowLeftRight } from 'lucide-react';
-import { Card } from '../../components/ui/Card';
+import { X } from 'lucide-react';
+import { personalApi } from '../../utils/personalApi';
+import { cleanItemName, fmtInr, fmtNotebookDate } from '../../utils/formatters';
+import type { PersonalCycle, PersonalExpense } from '../../types/personal';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
-import { personalApi } from '../../utils/personalApi';
-import type { PersonalCycle, PersonalExpense } from '../../types/personal';
+import { Row } from '../../components/ui/Row';
+import { Amount } from '../../components/ui/Amount';
+import { HeroMetric, ProgressBar, SectionHeader } from '../../components/ui/Notebook';
 import { AddExpenseModal } from '../../components/personal/AddExpenseModal';
 import { TransferModal } from '../../components/personal/TransferModal';
-import { SectionColorPicker } from '../../components/personal/SectionColorPicker';
 
 const SectionDetail: React.FC = () => {
   const { sectionId } = useParams<{ sectionId: string }>();
@@ -20,10 +22,11 @@ const SectionDetail: React.FC = () => {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const [editAlloc, setEditAlloc] = useState('');
-  const [editColor, setEditColor] = useState('#e03d52');
+  const [editColor, setEditColor] = useState('#1B1A17');
   const [showAddExpense, setShowAddExpense] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [moveTargetId, setMoveTargetId] = useState('');
   const [error, setError] = useState('');
 
@@ -45,15 +48,25 @@ const SectionDetail: React.FC = () => {
   }, [loadData]);
 
   if (loading) {
-    return <div className="p-6 text-sm" style={{ color: 'var(--text-muted)' }}>Loading…</div>;
+    return (
+      <div className="nb-page">
+        <p className="text-[14px]" style={{ color: 'var(--muted)' }}>
+          Loading…
+        </p>
+      </div>
+    );
   }
 
   const section = cycle?.sections.find((s) => s._id === sectionId);
   if (!cycle || !section) {
     return (
-      <div className="p-4 md:p-6 w-full">
-        <p className="text-sm mb-3" style={{ color: 'var(--text-secondary)' }}>Section not found.</p>
-        <Button variant="secondary" onClick={() => navigate('/personal')}>Back to Personal</Button>
+      <div className="nb-page space-y-4">
+        <p className="text-[14px]" style={{ color: 'var(--muted)' }}>
+          Section not found.
+        </p>
+        <Button variant="secondary" onClick={() => navigate('/personal')}>
+          Back to Personal
+        </Button>
       </div>
     );
   }
@@ -77,185 +90,208 @@ const SectionDetail: React.FC = () => {
   };
 
   const handleDeleteSection = async () => {
+    if (deleting) return;
+    setDeleting(true);
     setError('');
     try {
       await personalApi.deleteSection(cycle._id, section._id, moveTargetId || undefined);
       navigate('/personal');
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Failed to delete section.');
+    } finally {
+      setDeleting(false);
     }
   };
 
   const handleDeleteExpense = async (id: string) => {
-    if (!confirm('Delete this expense?')) return;
     await personalApi.deleteExpense(id);
     loadData();
   };
 
-  return (
-    <div className="p-4 md:p-6 w-full space-y-5 page-enter">
-      <Card>
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="w-4 h-4 rounded-full shrink-0" style={{ background: section.color }} />
-            <div>
-              <h1 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                {section.name}
-              </h1>
-              <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                Spent ₹{section.spent.toFixed(2)} of ₹{section.allocated.toFixed(2)}
-              </p>
-            </div>
-          </div>
+  const frac = Math.min(1, Math.max(0, section.usedPct / 100));
 
-          <div className="flex items-center gap-1.5">
+  return (
+    <div className="nb-page space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-[24px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
+          {section.name}
+        </h1>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setEditName(section.name);
+              setEditAlloc(String(section.allocated));
+              setEditColor(section.color);
+              setEditing((v) => !v);
+              setShowDeleteConfirm(false);
+              setError('');
+            }}
+            className="text-[14px] font-medium bg-transparent border-0 cursor-pointer p-0"
+            style={{ minHeight: 36, color: 'var(--muted)' }}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowDeleteConfirm((v) => !v);
+              setEditing(false);
+              setError('');
+            }}
+            className="text-[14px] font-medium bg-transparent border-0 cursor-pointer p-0"
+            style={{ minHeight: 36, color: 'var(--muted)' }}
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <HeroMetric
+        label={section.overspent ? `Overspent in ${section.name}` : `Remaining in ${section.name}`}
+        amount={Math.abs(section.remaining)}
+        subtitle={`${fmtInr(section.spent)} spent of ${fmtInr(section.allocated)} · ${section.usedPct}% used`}
+      />
+
+      <ProgressBar fraction={frac} muted={!section.overspent && section.remaining <= 0.005} />
+
+      {section.overspent && otherActiveSections.length > 0 && (
+        <Button variant="secondary" fullWidth onClick={() => setShowTransfer(true)}>
+          Cover overspend ({fmtInr(Math.abs(section.remaining))})
+        </Button>
+      )}
+
+      {editing && (
+        <form
+          onSubmit={handleSaveEdit}
+          className="py-4 space-y-3"
+          style={{
+            borderTop: '1px solid var(--line)',
+            borderBottom: '1px solid var(--line)',
+          }}
+        >
+          <p className="text-[15px] font-semibold" style={{ color: 'var(--ink)' }}>
+            Edit section
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Name"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              required
+            />
+            <Input
+              label="Allocated (₹)"
+              type="number"
+              step="0.01"
+              min="0"
+              value={editAlloc}
+              onChange={(e) => setEditAlloc(e.target.value)}
+              required
+            />
+          </div>
+          {error && (
+            <p className="text-[13px]" style={{ color: 'var(--ink)' }}>
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm">
+              Save
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {showDeleteConfirm && (
+        <div
+          className="py-4 space-y-3"
+          style={{
+            borderTop: '1px solid var(--line)',
+            borderBottom: '1px solid var(--line)',
+          }}
+        >
+          <p className="text-[14px]" style={{ color: 'var(--ink)' }}>
+            {section.spent > 0
+              ? 'This section has expenses and will be archived. '
+              : 'This section has no expenses and will be removed. '}
+            {section.remaining > 0 &&
+              `Where should the leftover ${fmtInr(section.remaining)} go?`}
+          </p>
+          {section.remaining > 0 && (
+            <select
+              value={moveTargetId}
+              onChange={(e) => setMoveTargetId(e.target.value)}
+              className="nb-select w-full"
+            >
+              <option value="">Return to Unallocated</option>
+              {otherActiveSections.map((s) => (
+                <option key={s._id} value={s._id}>
+                  Move to {s.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {error && (
+            <p className="text-[13px]" style={{ color: 'var(--ink)' }}>
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => {
-                setEditName(section.name);
-                setEditAlloc(String(section.allocated));
-                setEditColor(section.color);
-                setEditing((v) => !v);
-              }}
+              disabled={deleting}
+              onClick={() => setShowDeleteConfirm(false)}
             >
-              <Pencil size={14} />
+              Cancel
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setShowDeleteConfirm((v) => !v)}>
-              <Trash2 size={14} />
+            <Button size="sm" loading={deleting} onClick={handleDeleteSection}>
+              Confirm
             </Button>
           </div>
-        </div>
-
-        <div className="mt-4 flex items-center justify-between">
-          <span
-            className="text-lg font-bold"
-            style={{ color: section.overspent ? 'var(--color-danger)' : 'var(--color-success)' }}
-          >
-            {section.overspent
-              ? `Overspent by ₹${Math.abs(section.remaining).toFixed(2)}`
-              : `₹${section.remaining.toFixed(2)} remaining`}
-          </span>
-
-          {section.overspent && otherActiveSections.length > 0 && (
-            <Button variant="danger" size="sm" onClick={() => setShowTransfer(true)}>
-              <ArrowLeftRight size={13} /> Cover overspend
-            </Button>
-          )}
-        </div>
-
-        {editing && (
-          <form onSubmit={handleSaveEdit} className="mt-4 pt-4 border-t space-y-3" style={{ borderColor: 'var(--border)' }}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="Name" value={editName} onChange={(e) => setEditName(e.target.value)} required />
-              <Input
-                label="Allocated (₹)"
-                type="number"
-                step="0.01"
-                min="0"
-                value={editAlloc}
-                onChange={(e) => setEditAlloc(e.target.value)}
-                required
-              />
-            </div>
-            <SectionColorPicker
-              label="Colour"
-              value={editColor}
-              onChange={setEditColor}
-            />
-            {error && <p className="text-xs" style={{ color: 'var(--color-danger)' }}>{error}</p>}
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm">Save</Button>
-            </div>
-          </form>
-        )}
-
-        {showDeleteConfirm && (
-          <div className="mt-4 pt-4 border-t space-y-3" style={{ borderColor: 'var(--border)' }}>
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {section.spent > 0
-                ? 'This section has expenses and will be archived. '
-                : 'This section has no expenses and will be removed. '}
-              {section.remaining > 0 &&
-                `Where should the leftover ₹${section.remaining.toFixed(2)} go?`}
-            </p>
-            {section.remaining > 0 && (
-              <select
-                value={moveTargetId}
-                onChange={(e) => setMoveTargetId(e.target.value)}
-                className="select-field w-full"
-              >
-                <option value="">Return to Unallocated</option>
-                {otherActiveSections.map((s) => (
-                  <option key={s._id} value={s._id}>
-                    Move to {s.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setShowDeleteConfirm(false)}>
-                Cancel
-              </Button>
-              <Button variant="danger" size="sm" onClick={handleDeleteSection}>
-                Confirm
-              </Button>
-            </div>
-          </div>
-        )}
-      </Card>
-
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-          Expenses ({expenses.length})
-        </h2>
-        <Button size="sm" onClick={() => setShowAddExpense(true)}>
-          <Plus size={14} /> Add expense
-        </Button>
-      </div>
-
-      {expenses.length === 0 ? (
-        <Card>
-          <p className="text-sm text-center py-6" style={{ color: 'var(--text-muted)' }}>
-            No expenses in {section.name} yet.
-          </p>
-        </Card>
-      ) : (
-        <div className="space-y-2">
-          {expenses.map((exp) => (
-            <div
-              key={exp._id}
-              className="flex items-center justify-between p-3.5 rounded-xl"
-              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
-            >
-              <div className="min-w-0 mr-3">
-                <p className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                  {exp.note || section.name}
-                </p>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  {new Date(exp.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-                </p>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  ₹{exp.amount.toFixed(2)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteExpense(exp._id)}
-                  style={{ color: 'var(--text-muted)' }}
-                  title="Delete"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-          ))}
         </div>
       )}
+
+      <Button size="lg" fullWidth onClick={() => setShowAddExpense(true)}>
+        Add expense
+      </Button>
+
+      <div>
+        <SectionHeader title={`Expenses (${expenses.length})`} />
+        <div className="nb-divider" />
+        {expenses.length === 0 ? (
+          <p className="text-[14px] py-6" style={{ color: 'var(--muted)' }}>
+            No expenses in {section.name} yet.
+          </p>
+        ) : (
+          expenses.map((exp, i) => (
+            <Row
+              key={exp._id}
+              showDivider={i < expenses.length - 1}
+              title={exp.note ? cleanItemName(exp.note) : section.name}
+              subtitle={fmtNotebookDate(exp.date)}
+              trailing={
+                <div className="flex items-center gap-2">
+                  <Amount amount={exp.amount} />
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteExpense(exp._id)}
+                    aria-label="Delete expense"
+                    className="inline-flex items-center justify-center bg-transparent border-0 cursor-pointer"
+                    style={{ minWidth: 36, minHeight: 36, color: 'var(--muted)' }}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              }
+            />
+          ))
+        )}
+      </div>
 
       {showAddExpense && (
         <AddExpenseModal
@@ -274,7 +310,7 @@ const SectionDetail: React.FC = () => {
           defaultToSectionId={section._id}
           defaultAmount={Math.abs(section.remaining)}
           onClose={() => setShowTransfer(false)}
-          onUpdated={(updated) => setCycle(updated)}
+          onUpdated={setCycle}
         />
       )}
     </div>

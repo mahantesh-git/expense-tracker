@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { Bell } from 'lucide-react';
-import api from '../../utils/api';
 import { useNavigate } from 'react-router-dom';
+import api from '../../utils/api';
+import { fmtNotebookDate } from '../../utils/formatters';
+import { Sheet } from './Sheet';
+import { Row } from './Row';
 
 interface Notification {
   _id: string;
@@ -26,43 +29,35 @@ export const NotificationDropdown = () => {
     try {
       const [notifsRes, countRes] = await Promise.all([
         api.get('/notifications'),
-        api.get('/notifications/unread-count')
+        api.get('/notifications/unread-count'),
       ]);
-      const fetched = notifsRes.data;
+      const fetched: Notification[] = notifsRes.data || [];
       setNotifications(fetched);
-      setUnreadCount(countRes.data.count);
+      setUnreadCount(countRes.data?.count || 0);
 
-      // Check for new unread notifications to show as toast
       const newToasts: Notification[] = [];
-      fetched.forEach((n: Notification) => {
+      fetched.forEach((n) => {
         if (!n.read && !prevNotifIds.current.has(n._id)) {
-          // If this is the very first fetch, we don't want to toast existing unread ones.
-          // Only toast if prevNotifIds has been populated at least once.
-          if (prevNotifIds.current.size > 0) {
-            newToasts.push(n);
-          }
+          if (prevNotifIds.current.size > 0) newToasts.push(n);
         }
       });
 
       if (newToasts.length > 0) {
-        setToasts(prev => [...prev, ...newToasts]);
-        // Auto-remove toast after 5 seconds
+        setToasts((prev) => [...prev, ...newToasts]);
         setTimeout(() => {
-          setToasts(prev => prev.filter(t => !newToasts.find(nt => nt._id === t._id)));
+          setToasts((prev) => prev.filter((t) => !newToasts.find((nt) => nt._id === t._id)));
         }, 5000);
       }
 
-      // Update seen IDs
-      prevNotifIds.current = new Set(fetched.map((n: Notification) => n._id));
-    } catch (error) {
-      console.error('Failed to fetch notifications', error);
+      prevNotifIds.current = new Set(fetched.map((n) => n._id));
+    } catch {
+      // ignore transient poll failures
     }
   };
 
   useEffect(() => {
     fetchNotifications();
-    // Poll every 10 seconds for real-time feel
-    const interval = setInterval(fetchNotifications, 10000);
+    const interval = setInterval(fetchNotifications, 20000);
     return () => clearInterval(interval);
   }, []);
 
@@ -79,20 +74,20 @@ export const NotificationDropdown = () => {
   const handleMarkAsRead = async (id: string) => {
     try {
       await api.put(`/notifications/${id}/read`);
-      setNotifications(prev => prev.map(n => n._id === id ? { ...n, read: true } : n));
-      setUnreadCount(prev => Math.max(0, prev - 1));
-    } catch (error) {
-      console.error('Failed to mark notification as read', error);
+      setNotifications((prev) => prev.map((n) => (n._id === id ? { ...n, read: true } : n)));
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch {
+      // ignore
     }
   };
 
   const handleMarkAllAsRead = async () => {
     try {
       await api.put('/notifications/read-all');
-      setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
       setUnreadCount(0);
-    } catch (error) {
-      console.error('Failed to mark all as read', error);
+    } catch {
+      // ignore
     }
   };
 
@@ -101,198 +96,136 @@ export const NotificationDropdown = () => {
       handleMarkAsRead(notification._id);
     }
     setIsOpen(false);
-    
-    // Navigate based on type
+
     if (notification.type === 'request_submitted') {
-      navigate('/admin'); // Admin will see it in pending requests
+      navigate('/admin');
     } else if (notification.type === 'request_approved' || notification.type === 'request_rejected') {
-      navigate('/client/requests'); // Client sees their requests
+      navigate('/client/requests');
     }
   };
+
+  const listBody =
+    notifications.length === 0 ? (
+      <p className="text-[14px] py-8 text-center" style={{ color: 'var(--muted)' }}>
+        All caught up — no notifications.
+      </p>
+    ) : (
+      <div>
+        {unreadCount > 0 && (
+          <div className="flex justify-end pb-2">
+            <button
+              type="button"
+              onClick={handleMarkAllAsRead}
+              className="text-[13px] font-medium bg-transparent border-0 cursor-pointer"
+              style={{ minHeight: 36, color: 'var(--muted)' }}
+            >
+              Mark all read
+            </button>
+          </div>
+        )}
+        <div className="nb-divider" />
+        {notifications.map((n, i) => (
+          <Row
+            key={n._id}
+            showDivider={i < notifications.length - 1}
+            onClick={() => handleNotificationClick(n)}
+            title={
+              <span style={{ fontWeight: n.read ? 400 : 600 }}>
+                {n.title}
+              </span>
+            }
+            subtitle={n.message}
+            trailing={
+              <span className="text-[12px]" style={{ color: 'var(--muted)' }}>
+                {fmtNotebookDate(n.createdAt)}
+              </span>
+            }
+          />
+        ))}
+      </div>
+    );
 
   return (
     <>
       <div className="relative" ref={dropdownRef}>
-        <button 
-          onClick={() => setIsOpen(!isOpen)}
-          className="relative p-2 rounded-full hover:bg-zinc-800 transition-colors focus:outline-none"
+        <button
+          type="button"
+          onClick={() => setIsOpen((v) => !v)}
+          aria-label="Notifications"
+          className="relative inline-flex items-center justify-center bg-transparent border-0 cursor-pointer"
+          style={{ minWidth: 44, minHeight: 44, color: 'var(--ink)' }}
         >
-          <Bell size={20} className="text-zinc-300" />
+          <Bell size={19} />
           {unreadCount > 0 && (
-            <span className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white border-2 border-[var(--bg-base)]">
+            <span
+              className="absolute top-1.5 right-1.5 flex items-center justify-center text-[10px] font-semibold px-1"
+              style={{
+                minWidth: 16,
+                height: 16,
+                borderRadius: 'var(--radius-chip)',
+                backgroundColor: 'var(--ink)',
+                color: 'var(--bg)',
+              }}
+            >
               {unreadCount > 99 ? '99+' : unreadCount}
             </span>
           )}
         </button>
 
+        {/* Mobile sheet */}
+        <div className="sm:hidden">
+          <Sheet open={isOpen} onClose={() => setIsOpen(false)} title="Notifications">
+            {listBody}
+          </Sheet>
+        </div>
+
+        {/* Desktop clean editorial panel */}
         {isOpen && (
-          <>
-            {/* Backdrop (both mobile and desktop) */}
-            <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
-
-            {/* Mobile: slide-up bottom sheet */}
-            <div className="fixed inset-x-0 bottom-0 z-50 sm:hidden rounded-t-2xl overflow-hidden shadow-2xl"
-              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}>
-              {/* Drag handle */}
-              <div className="flex justify-center pt-3 pb-1">
-                <div className="w-10 h-1 rounded-full" style={{ background: 'var(--border)' }} />
-              </div>
-              <div className="flex items-center justify-between px-4 py-3" style={{ borderBottom: '1px solid var(--border)' }}>
-                <h3 className="font-semibold text-sm" style={{ color: 'var(--text-primary)' }}>Notifications</h3>
-                {unreadCount > 0 && (
-                  <button
-                    onClick={handleMarkAllAsRead}
-                    className="text-[11px] font-medium px-2 py-1 rounded-md transition-colors"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    Mark all read
-                  </button>
-                )}
-              </div>
-              <div className="max-h-[60vh] overflow-y-auto overscroll-contain">
-                {notifications.length === 0 ? (
-                  <div className="p-8 text-center flex flex-col items-center gap-2">
-                    <div className="w-10 h-10 rounded-full flex items-center justify-center mb-2" style={{ background: 'var(--bg-raised)' }}>
-                      <Bell size={18} style={{ color: 'var(--text-muted)' }} />
-                    </div>
-                    <p className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>All caught up</p>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>No new notifications</p>
-                  </div>
-                ) : (
-                  <div style={{ borderTop: '1px solid var(--border)' }}>
-                    {notifications.map((notification) => (
-                      <div
-                        key={notification._id}
-                        onClick={() => handleNotificationClick(notification)}
-                        className="p-4 cursor-pointer transition-colors relative"
-                        style={{
-                          background: !notification.read ? 'rgba(var(--accent-rgb, 220,20,60),0.04)' : 'transparent',
-                          borderBottom: '1px solid var(--border)',
-                        }}
-                      >
-                        {!notification.read && (
-                          <div className="absolute left-0 top-0 bottom-0 w-0.5" style={{ background: 'var(--accent)' }} />
-                        )}
-                        <div className="flex gap-3">
-                          <div className="mt-0.5 shrink-0 w-8 h-8 rounded-full flex items-center justify-center"
-                            style={{ background: !notification.read ? 'var(--accent-dim)' : 'var(--bg-raised)', color: !notification.read ? 'var(--accent)' : 'var(--text-muted)' }}>
-                            <Bell size={14} />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex justify-between items-start gap-2 mb-1">
-                              <span className="text-sm font-semibold truncate" style={{ color: !notification.read ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
-                                {notification.title}
-                              </span>
-                              <span className="text-[10px] shrink-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                                {new Date(notification.createdAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}
-                              </span>
-                            </div>
-                            <p className="text-xs line-clamp-2 leading-relaxed" style={{ color: !notification.read ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
-                              {notification.message}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {/* bottom padding for safe area */}
-                <div className="h-6" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }} />
-              </div>
+          <div
+            className="hidden sm:block absolute right-0 mt-2 w-80 max-h-[420px] overflow-y-auto z-50 p-4"
+            style={{
+              backgroundColor: 'var(--bg)',
+              border: '1px solid var(--line-strong)',
+              borderRadius: 'var(--radius-btn)',
+            }}
+          >
+            <div className="flex items-center justify-between pb-2">
+              <span className="text-[15px] font-semibold" style={{ color: 'var(--ink)' }}>
+                Notifications
+              </span>
             </div>
-
-            {/* Desktop: dropdown */}
-            <div className="hidden sm:block absolute right-0 mt-2 w-80 max-w-sm rounded-xl shadow-2xl overflow-hidden z-50"
-              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}>
-              <div className="flex items-center justify-between px-4 py-3" style={{ borderBottom: '1px solid var(--border)' }}>
-                <h3 className="font-semibold text-sm" style={{ color: 'var(--text-primary)' }}>Notifications</h3>
-                {unreadCount > 0 && (
-                  <button
-                    onClick={handleMarkAllAsRead}
-                    className="text-[11px] font-medium px-2 py-1 rounded-md transition-colors"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    Mark all read
-                  </button>
-                )}
-              </div>
-              <div className="max-h-[400px] overflow-y-auto overscroll-contain">
-                {notifications.length === 0 ? (
-                  <div className="p-8 text-center flex flex-col items-center gap-2">
-                    <div className="w-10 h-10 rounded-full flex items-center justify-center mb-2" style={{ background: 'var(--bg-raised)' }}>
-                      <Bell size={18} style={{ color: 'var(--text-muted)' }} />
-                    </div>
-                    <p className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>All caught up</p>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>No new notifications</p>
-                  </div>
-                ) : (
-                  <div>
-                    {notifications.map((notification) => (
-                      <div
-                        key={notification._id}
-                        onClick={() => handleNotificationClick(notification)}
-                        className="p-4 cursor-pointer transition-colors relative group"
-                        style={{
-                          background: !notification.read ? 'rgba(var(--accent-rgb, 220,20,60),0.04)' : 'transparent',
-                          borderBottom: '1px solid var(--border)',
-                        }}
-                        onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-raised)')}
-                        onMouseLeave={e => (e.currentTarget.style.background = !notification.read ? 'rgba(var(--accent-rgb, 220,20,60),0.04)' : 'transparent')}
-                      >
-                        {!notification.read && (
-                          <div className="absolute left-0 top-0 bottom-0 w-0.5" style={{ background: 'var(--accent)' }} />
-                        )}
-                        <div className="flex gap-3">
-                          <div className="mt-0.5 shrink-0 w-8 h-8 rounded-full flex items-center justify-center"
-                            style={{ background: !notification.read ? 'var(--accent-dim)' : 'var(--bg-raised)', color: !notification.read ? 'var(--accent)' : 'var(--text-muted)' }}>
-                            <Bell size={14} />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex justify-between items-start gap-2 mb-1">
-                              <span className="text-sm font-semibold truncate" style={{ color: !notification.read ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
-                                {notification.title}
-                              </span>
-                              <span className="text-[10px] shrink-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                                {new Date(notification.createdAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}
-                              </span>
-                            </div>
-                            <p className="text-xs line-clamp-2 leading-relaxed" style={{ color: !notification.read ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
-                              {notification.message}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </>
+            {listBody}
+          </div>
         )}
       </div>
 
-      {/* iPhone style Toasts */}
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none w-full max-w-sm px-4">
-        {toasts.map(toast => (
-          <div
-            key={`toast-${toast._id}`}
-            onClick={() => {
-              // Clickable toast
-              handleNotificationClick(toast);
-              setToasts(prev => prev.filter(t => t._id !== toast._id));
-            }}
-            className="pointer-events-auto cursor-pointer bg-zinc-900/95 backdrop-blur-md border border-zinc-700/50 shadow-2xl rounded-2xl p-4 transform transition-all duration-500 animate-in slide-in-from-top-10 fade-in flex items-start gap-3"
-          >
-            <div className="bg-[var(--accent)]/20 p-2 rounded-full shrink-0">
-              <Bell size={16} className="text-[var(--accent)]" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold text-zinc-100">{toast.title}</p>
-              <p className="text-xs text-zinc-300 mt-0.5 line-clamp-2">{toast.message}</p>
-            </div>
-          </div>
-        ))}
-      </div>
+      {/* Subtle top notification banner */}
+      {toasts.length > 0 && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-full max-w-sm px-4">
+          {toasts.map((toast) => (
+            <button
+              key={`toast-${toast._id}`}
+              type="button"
+              onClick={() => {
+                handleNotificationClick(toast);
+                setToasts((prev) => prev.filter((t) => t._id !== toast._id));
+              }}
+              className="w-full text-left p-4 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg)',
+                border: '1px solid var(--line-strong)',
+                borderRadius: 'var(--radius-btn)',
+                color: 'var(--ink)',
+              }}
+            >
+              <p className="text-[14px] font-semibold">{toast.title}</p>
+              <p className="text-[13px] mt-0.5 line-clamp-2" style={{ color: 'var(--muted)' }}>
+                {toast.message}
+              </p>
+            </button>
+          ))}
+        </div>
+      )}
     </>
   );
 };

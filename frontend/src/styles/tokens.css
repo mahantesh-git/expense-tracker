@@ -1,0 +1,108 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap');
+
+:root {
+  --bg: #F6F4EF;
+  --ink: #1B1A17;
+  --muted: #6B665C;
+  --line: #E4E0D6;
+  --line-strong: #CFCABD;
+  --positive: #1F7A4D;
+  --negative: #B4340A;
+
+  --radius-btn: 14px;
+  --radius-sheet: 24px;
+  --radius-chip: 22px;
+
+  --s-4: 4px;
+  --s-8: 8px;
+  --s-12: 12px;
+  --s-16: 16px;
+  --s-24: 24px;
+  --s-32: 32px;
+  --page-pad: 24px;
+}
+
+[data-theme='dark'] {
+  --bg: #1B1A17;
+  --ink: #F6F4EF;
+  --muted: #B8B2A6;
+  --line: #2E2C27;
+  --line-strong: #47433B;
+  --positive: #1F7A4D;
+  --negative: #B4340A;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: 'DM Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.nb-page {
+  width: 100%;
+  padding: var(--s-24) var(--page-pad) var(--s-32);
+}
+
+.nb-divider {
+  height: 1px;
+  width: 100%;
+  background-color: var(--line);
+}
+
+.nb-input {
+  width: 100%;
+  min-height: 44px;
+  background-color: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-btn);
+  padding: 10px 14px;
+  font-size: 15px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.nb-input::placeholder {
+  color: var(--muted);
+}
+
+.nb-input:focus {
+  border-color: var(--ink);
+}
+
+.nb-select {
+  min-height: 44px;
+  background-color: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-btn);
+  padding: 10px 32px 10px 14px;
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+}
+
+.nb-select:focus {
+  border-color: var(--ink);
+}
+
+::selection {
+  background-color: var(--ink);
+  color: var(--bg);
+}

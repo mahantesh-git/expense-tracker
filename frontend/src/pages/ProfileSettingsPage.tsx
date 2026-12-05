@@ -1,283 +1,228 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../utils/api';
-import {
-  Settings, CheckCircle2, AlertCircle, Loader2,
-  User, Lock, Eye, EyeOff
-} from 'lucide-react';
-
-// ─── Reusable Section Card ────────────────────────────────────
-const SectionCard = ({
-  icon: Icon,
-  title,
-  subtitle,
-  children,
-}: {
-  icon: React.ElementType;
-  title: string;
-  subtitle: string;
-  children: React.ReactNode;
-}) => (
-  <div className="rounded-2xl p-5 space-y-4"
-    style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-    <div className="flex items-center gap-3 pb-3" style={{ borderBottom: '1px solid var(--border)' }}>
-      <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-        style={{ background: 'var(--accent-dim)' }}>
-        <Icon size={15} style={{ color: 'var(--accent)' }} />
-      </div>
-      <div>
-        <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</p>
-        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{subtitle}</p>
-      </div>
-    </div>
-    {children}
-  </div>
-);
-
-// ─── Feedback line ────────────────────────────────────────────
-const Feedback = ({ error, success }: { error?: string; success?: string }) => {
-  if (error) return (
-    <p className="text-xs mt-1.5 flex items-center gap-1" style={{ color: '#f87171' }}>
-      <AlertCircle size={11} /> {error}
-    </p>
-  );
-  if (success) return (
-    <p className="text-xs mt-1.5 flex items-center gap-1" style={{ color: '#22c55e' }}>
-      <CheckCircle2 size={11} /> {success}
-    </p>
-  );
-  return null;
-};
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Input';
+import { Avatar, SectionHeader } from '../components/ui/Notebook';
 
 const ProfileSettingsPage = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
 
-  // ── Username ─────────────────────────────────────
   const [username, setUsername] = useState('');
   const [usernameSaving, setUsernameSaving] = useState(false);
-  const [usernameError, setUsernameError] = useState('');
-  const [usernameSuccess, setUsernameSuccess] = useState('');
+  const [usernameMsg, setUsernameMsg] = useState('');
 
-  // ── Password ─────────────────────────────────────
   const [currentPwd, setCurrentPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
   const [confirmPwd, setConfirmPwd] = useState('');
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
   const [pwdSaving, setPwdSaving] = useState(false);
-  const [pwdError, setPwdError] = useState('');
-  const [pwdSuccess, setPwdSuccess] = useState('');
+  const [pwdMsg, setPwdMsg] = useState('');
 
+  const [darkMode, setDarkMode] = useState(
+    () => localStorage.getItem('expense_tracker_dark_mode') === 'true'
+  );
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api.get('/auth/me')
-      .then(res => {
-        setUsername(res.data.username || '');
-      })
-      .catch(() => { })
+    api
+      .get('/auth/me')
+      .then((res) => setUsername(res.data.username || ''))
+      .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
 
-  const flash = (
-    set: React.Dispatch<React.SetStateAction<string>>,
-    msg: string,
-    duration = 3000
-  ) => { set(msg); setTimeout(() => set(''), duration); };
+  const toggleDarkMode = (next: boolean) => {
+    setDarkMode(next);
+    localStorage.setItem('expense_tracker_dark_mode', next ? 'true' : 'false');
+    if (next) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+  };
 
-  // ── Save Username ─────────────────────────────────
   const saveUsername = async () => {
     const trimmed = username.trim();
-    if (trimmed.length < 3) { setUsernameError('Username must be at least 3 characters.'); return; }
-    if (!/^[a-zA-Z0-9._-]+$/.test(trimmed)) {
-      setUsernameError('Only letters, numbers, dots, underscores and hyphens allowed.');
+    if (trimmed.length < 3) {
+      setUsernameMsg('Username must be at least 3 characters.');
       return;
     }
-    setUsernameSaving(true); setUsernameError('');
+    if (!/^[a-zA-Z0-9._-]+$/.test(trimmed)) {
+      setUsernameMsg('Only letters, numbers, dots, underscores, and hyphens allowed.');
+      return;
+    }
+    setUsernameSaving(true);
+    setUsernameMsg('');
     try {
       await api.patch('/auth/profile', { username: trimmed });
-      flash(setUsernameSuccess, 'Username updated. Please re-login to see changes.');
+      setUsernameMsg('Username updated. Sign in again to refresh everywhere.');
     } catch (e: any) {
-      setUsernameError(e?.response?.data?.message || 'Failed to update username.');
-    } finally { setUsernameSaving(false); }
+      setUsernameMsg(e?.response?.data?.message || 'Failed to update username.');
+    } finally {
+      setUsernameSaving(false);
+    }
   };
 
-  // ── Change Password ───────────────────────────────
   const changePassword = async () => {
-    if (!currentPwd) { setPwdError('Enter your current password.'); return; }
-    if (newPwd.length < 6) { setPwdError('New password must be at least 6 characters.'); return; }
-    if (newPwd !== confirmPwd) { setPwdError('New passwords do not match.'); return; }
-    if (newPwd === currentPwd) { setPwdError('New password must be different from current.'); return; }
-    setPwdSaving(true); setPwdError('');
+    if (!currentPwd) {
+      setPwdMsg('Enter your current password.');
+      return;
+    }
+    if (newPwd.length < 6) {
+      setPwdMsg('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdMsg('New passwords do not match.');
+      return;
+    }
+    if (newPwd === currentPwd) {
+      setPwdMsg('New password must differ from current password.');
+      return;
+    }
+    setPwdSaving(true);
+    setPwdMsg('');
     try {
-      await api.post('/auth/change-password', { currentPassword: currentPwd, newPassword: newPwd });
-      setCurrentPwd(''); setNewPwd(''); setConfirmPwd('');
-      flash(setPwdSuccess, 'Password changed successfully.');
+      await api.post('/auth/change-password', {
+        currentPassword: currentPwd,
+        newPassword: newPwd,
+      });
+      setCurrentPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+      setPwdMsg('Password changed successfully.');
     } catch (e: any) {
-      setPwdError(e?.response?.data?.message || 'Failed to change password.');
-    } finally { setPwdSaving(false); }
+      setPwdMsg(e?.response?.data?.message || 'Failed to change password.');
+    } finally {
+      setPwdSaving(false);
+    }
   };
 
-  const inputStyle = (hasError?: boolean) => ({
-    background: 'var(--bg-raised)',
-    border: `1px solid ${hasError ? '#f87171' : 'var(--border)'}`,
-    color: 'var(--text-primary)',
-  });
-
-  const btnStyle = (disabled?: boolean) => ({
-    background: disabled ? 'var(--bg-hover)' : 'var(--accent)',
-    color: disabled ? 'var(--text-muted)' : '#fff',
-    opacity: disabled ? 0.6 : 1,
-  });
-
-  if (loading) return (
-    <div className="flex items-center justify-center py-16">
-      <Loader2 size={22} className="animate-spin" style={{ color: 'var(--text-muted)' }} />
-    </div>
-  );
+  if (loading) {
+    return (
+      <div className="nb-page">
+        <p className="text-[14px]" style={{ color: 'var(--muted)' }}>
+          Loading…
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <div className="p-4 md:p-6 space-y-5 w-full page-enter">
-      {/* Page header */}
-      <div className="flex items-center gap-3 mb-2">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center"
-          style={{ background: 'var(--accent-dim)' }}>
-          <Settings size={20} style={{ color: 'var(--accent)' }} />
-        </div>
+    <div className="nb-page space-y-8">
+      <div className="flex items-center gap-4">
+        <Avatar name={user?.username || 'U'} size={48} />
         <div>
-          <h1 className="text-xl font-bold tracking-tight" style={{ color: 'var(--text-primary)', letterSpacing: '-0.03em' }}>
-            Profile Settings
+          <h1 className="text-[24px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
+            {user?.username}
           </h1>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>@{user?.username}</p>
+          <p className="text-[13px]" style={{ color: 'var(--muted)' }}>
+            {user?.role === 'admin' ? 'Administrator' : 'Client'}
+          </p>
         </div>
       </div>
 
-      {/* ── Username ────────────────────────────── */}
-      <SectionCard icon={User} title="Username" subtitle="Change your display name and login username">
-        <div className="space-y-3">
+      {/* Appearance */}
+      <div>
+        <SectionHeader title="Appearance" />
+        <div className="nb-divider" />
+        <label
+          className="flex items-center justify-between gap-4 py-3 cursor-pointer"
+          style={{ borderBottom: '1px solid var(--line)', minHeight: 44 }}
+        >
           <div>
-            <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--text-secondary)' }}>
-              New username
-            </label>
-            <input
-              type="text"
-              value={username}
-              onChange={e => { setUsername(e.target.value); setUsernameError(''); setUsernameSuccess(''); }}
-              placeholder="e.g. john_doe"
-              className="w-full px-4 py-3 rounded-xl text-sm outline-none transition-all"
-              style={inputStyle(!!usernameError)}
-            />
-            <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-              Letters, numbers, dots, underscores and hyphens only
+            <p className="text-[15px] font-medium" style={{ color: 'var(--ink)' }}>
+              Dark theme
             </p>
-            <Feedback error={usernameError} success={usernameSuccess} />
+            <p className="text-[13px]" style={{ color: 'var(--muted)' }}>
+              Invert paper and ink tones
+            </p>
           </div>
-          <button
-            onClick={saveUsername}
-            disabled={usernameSaving || !username.trim() || username.trim() === user?.username}
-            className="px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 transition-all"
-            style={btnStyle(usernameSaving || !username.trim() || username.trim() === user?.username)}
-          >
-            {usernameSaving ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-            {usernameSaving ? 'Saving…' : 'Update Username'}
-          </button>
-        </div>
-      </SectionCard>
+          <input
+            type="checkbox"
+            checked={darkMode}
+            onChange={(e) => toggleDarkMode(e.target.checked)}
+            className="w-5 h-5 cursor-pointer"
+            style={{ accentColor: 'var(--ink)' }}
+          />
+        </label>
+      </div>
 
-      {/* ── Password ────────────────────────────── */}
-      <SectionCard icon={Lock} title="Password" subtitle="Change your account password">
-        <div className="space-y-3">
-          {/* Current password */}
-          <div>
-            <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--text-secondary)' }}>
-              Current password
-            </label>
-            <div className="relative">
-              <input
-                type={showCurrent ? 'text' : 'password'}
-                value={currentPwd}
-                onChange={e => { setCurrentPwd(e.target.value); setPwdError(''); setPwdSuccess(''); }}
-                placeholder="Enter current password"
-                className="w-full px-4 py-3 pr-10 rounded-xl text-sm outline-none transition-all"
-                style={inputStyle(!!pwdError && !currentPwd)}
-              />
-              <button
-                onClick={() => setShowCurrent(v => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-          </div>
+      {/* Username */}
+      <div className="space-y-3">
+        <SectionHeader title="Username" />
+        <Input
+          label="Display name"
+          value={username}
+          onChange={(e) => {
+            setUsername(e.target.value);
+            setUsernameMsg('');
+          }}
+          placeholder="e.g. john_doe"
+        />
+        {usernameMsg && (
+          <p className="text-[13px]" style={{ color: 'var(--ink)' }}>
+            {usernameMsg}
+          </p>
+        )}
+        <Button
+          fullWidth
+          loading={usernameSaving}
+          disabled={usernameSaving || !username.trim() || username.trim() === user?.username}
+          onClick={saveUsername}
+        >
+          Save username
+        </Button>
+      </div>
 
-          {/* New password */}
-          <div>
-            <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--text-secondary)' }}>
-              New password
-            </label>
-            <div className="relative">
-              <input
-                type={showNew ? 'text' : 'password'}
-                value={newPwd}
-                onChange={e => { setNewPwd(e.target.value); setPwdError(''); setPwdSuccess(''); }}
-                placeholder="Min 6 characters"
-                className="w-full px-4 py-3 pr-10 rounded-xl text-sm outline-none transition-all"
-                style={inputStyle(!!pwdError && newPwd.length > 0 && newPwd.length < 6)}
-              />
-              <button
-                onClick={() => setShowNew(v => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {showNew ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-            {newPwd.length > 0 && (
-              <div className="flex gap-1 mt-1.5">
-                {[1, 2, 3, 4].map(i => (
-                  <div key={i} className="flex-1 h-1 rounded-full transition-all"
-                    style={{
-                      background: newPwd.length >= i * 3
-                        ? i <= 1 ? '#f87171' : i === 2 ? '#f59e0b' : i === 3 ? '#84cc16' : '#22c55e'
-                        : 'var(--border)',
-                    }} />
-                ))}
-              </div>
-            )}
-          </div>
+      {/* Password */}
+      <div className="space-y-3">
+        <SectionHeader title="Change password" />
+        <Input
+          label="Current password"
+          type="password"
+          value={currentPwd}
+          onChange={(e) => {
+            setCurrentPwd(e.target.value);
+            setPwdMsg('');
+          }}
+          placeholder="Enter current password"
+        />
+        <Input
+          label="New password"
+          type="password"
+          value={newPwd}
+          onChange={(e) => {
+            setNewPwd(e.target.value);
+            setPwdMsg('');
+          }}
+          placeholder="Min 6 characters"
+        />
+        <Input
+          label="Confirm password"
+          type="password"
+          value={confirmPwd}
+          onChange={(e) => {
+            setConfirmPwd(e.target.value);
+            setPwdMsg('');
+          }}
+          placeholder="Repeat new password"
+        />
+        {pwdMsg && (
+          <p className="text-[13px]" style={{ color: 'var(--ink)' }}>
+            {pwdMsg}
+          </p>
+        )}
+        <Button variant="secondary" fullWidth loading={pwdSaving} onClick={changePassword}>
+          Update password
+        </Button>
+      </div>
 
-          {/* Confirm new password */}
-          <div>
-            <label className="text-xs font-medium mb-1.5 block" style={{ color: 'var(--text-secondary)' }}>
-              Confirm new password
-            </label>
-            <input
-              type="password"
-              value={confirmPwd}
-              onChange={e => { setConfirmPwd(e.target.value); setPwdError(''); setPwdSuccess(''); }}
-              placeholder="Re-enter new password"
-              className="w-full px-4 py-3 rounded-xl text-sm outline-none transition-all"
-              style={inputStyle(!!confirmPwd && confirmPwd !== newPwd)}
-            />
-            {confirmPwd && confirmPwd !== newPwd && (
-              <p className="text-xs mt-1" style={{ color: '#f87171' }}>Passwords don't match</p>
-            )}
-          </div>
-
-          <Feedback error={pwdError} success={pwdSuccess} />
-
-          <button
-            onClick={changePassword}
-            disabled={pwdSaving || !currentPwd || !newPwd || newPwd !== confirmPwd}
-            className="px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 transition-all"
-            style={btnStyle(pwdSaving || !currentPwd || !newPwd || newPwd !== confirmPwd)}
-          >
-            {pwdSaving ? <Loader2 size={14} className="animate-spin" /> : <Lock size={14} />}
-            {pwdSaving ? 'Changing…' : 'Change Password'}
-          </button>
-        </div>
-      </SectionCard>
+      <div className="pt-2">
+        <Button variant="secondary" fullWidth onClick={logout}>
+          Sign out
+        </Button>
+      </div>
     </div>
   );
 };

@@ -2,33 +2,24 @@ import React from 'react';
 
 interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string;
+  error?: string;
 }
 
-export const Input: React.FC<InputProps> = ({ label, className = '', ...props }) => {
-  return (
-    <div className="w-full flex flex-col gap-1.5">
-      {label && (
-        <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-          {label}
-        </label>
-      )}
-      <input
-        className={`w-full rounded-md px-3 py-2 text-sm transition-all duration-150 focus:outline-none ${className}`}
-        style={{
-          backgroundColor: 'var(--bg-raised)',
-          border: '1px solid var(--border)',
-          color: 'var(--text-primary)',
-        }}
-        onFocus={e => {
-          e.target.style.borderColor = 'var(--accent)';
-          e.target.style.boxShadow = '0 0 0 2px var(--accent-dim)';
-        }}
-        onBlur={e => {
-          e.target.style.borderColor = 'var(--border)';
-          e.target.style.boxShadow = 'none';
-        }}
-        {...props}
-      />
-    </div>
-  );
-};
+export const Input: React.FC<InputProps> = ({ label, error, className = '', ...props }) => (
+  <div className="w-full">
+    {label && (
+      <label
+        className="block text-[13px] font-medium mb-1.5"
+        style={{ color: 'var(--muted)' }}
+      >
+        {label}
+      </label>
+    )}
+    <input className={`nb-input ${className}`} {...props} />
+    {error && (
+      <p className="text-[12px] mt-1" style={{ color: 'var(--ink)' }}>
+        {error}
+      </p>
+    )}
+  </div>
+);

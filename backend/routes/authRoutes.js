@@ -1,10 +1,36 @@
+const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const { protect, admin, invalidateUserCache } = require('../middleware/auth');
-const { sendEmail } = require('../utils/sendEmail');
+const emailUtils = require('../utils/sendEmail');
+
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_COOLDOWN_MS = 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+const SAFE_USER_PROJECTION = '-password -otp -otpExpiry -otpRequestedAt -otpAttempts';
+
+const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
+
+const verifyOtpHash = (providedOtp, storedHash) => {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  const candidate = Buffer.from(hashOtp(providedOtp), 'utf8');
+  const expected = Buffer.from(storedHash, 'utf8');
+  if (candidate.length !== expected.length) return false;
+  return crypto.timingSafeEqual(candidate, expected);
+};
+
+const clearOtpFields = (user) => {
+  user.otp = null;
+  user.otpExpiry = null;
+  user.otpRequestedAt = null;
+  user.otpAttempts = 0;
+};
+
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const generateToken = (id) => {
   return jwt.sign({ id }, process.env.JWT_SECRET || 'secret', {
@@ -85,28 +111,53 @@ router.post('/register', protect, admin, async (req, res) => {
 // No transaction — single document update.
 router.post('/reset-password-otp/:email', protect, admin, async (req, res) => {
   try {
-    const { email } = req.params;
-    const user = await User.findOne({ email });
-    if (!user) {
+    const rawEmail = typeof req.params.email === 'string' ? req.params.email.trim() : '';
+    if (!rawEmail || !rawEmail.includes('@') || rawEmail === 'undefined' || rawEmail === 'null') {
+      return res.status(400).json({ message: 'Valid user email is required' });
+    }
+
+    const user =
+      (await User.findOne({ email: rawEmail })) ||
+      (await User.findOne({ email: new RegExp(`^${escapeRegex(rawEmail)}$`, 'i') }));
+    if (!user || !user.email) {
       return res.status(404).json({ message: 'User not found' });
     }
-    if (user.otpExpiry && user.otpExpiry > Date.now()) {
-      return res.status(400).json({ success: false, message: 'Retry after a few minutes' });
+
+    const now = Date.now();
+    const lastRequested = user.otpRequestedAt ? new Date(user.otpRequestedAt).getTime() : 0;
+    const expiryMs = user.otpExpiry ? new Date(user.otpExpiry).getTime() : 0;
+    if (lastRequested && expiryMs > now && now - lastRequested < OTP_COOLDOWN_MS) {
+      return res.status(429).json({ success: false, message: 'Please wait a minute before requesting another OTP' });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000);
-    user.otp = String(otp);
-    user.otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
+    const otp = String(crypto.randomInt(100000, 1000000));
+    user.otp = hashOtp(otp);
+    user.otpExpiry = new Date(now + OTP_TTL_MS);
+    user.otpRequestedAt = new Date(now);
+    user.otpAttempts = 0;
     await user.save();
 
-    // Fire-and-forget — do not block the response waiting for email
+    const { subject, message, html } = emailUtils.buildPasswordResetOtpEmail({
+      username: user.username,
+      email: user.email,
+      otp,
+      expiresInMinutes: OTP_TTL_MS / 60000,
+    });
     const options = {
       email: user.email,
-      subject: 'OTP for resetting your password',
-      message: `Your requested OTP for resetting your password is: ${otp}`,
-      html: `<h1>Your requested OTP for resetting your password is: ${otp}</h1>`,
+      subject,
+      message,
+      html,
     };
-    sendEmail(options).catch(err => console.error('Failed to send OTP', err));
+
+    try {
+      await emailUtils.sendEmail(options);
+    } catch (mailError) {
+      console.error('Failed to send OTP', mailError);
+      clearOtpFields(user);
+      await user.save().catch(() => {});
+      return res.status(502).json({ message: 'Failed to send OTP email' });
+    }
 
     return res.json({ message: 'OTP sent successfully' });
   } catch (error) {
@@ -119,22 +170,57 @@ router.post('/reset-password-otp/:email', protect, admin, async (req, res) => {
 // No transaction — single document update.
 router.put('/reset-password/:userId', protect, admin, async (req, res) => {
   try {
-    const { newPassword, otp, email } = req.body;
-    const user = await User.findOne({ email });
+    const { userId } = req.params;
+    const { newPassword, otp, email } = req.body || {};
+
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+    if (otp === undefined || otp === null || String(otp).trim() === '') {
+      return res.status(400).json({ message: 'OTP is required' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+
+    const user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
-    if (String(user.otp) !== String(otp)) {
-      return res.status(400).json({ message: 'Invalid OTP' });
+    if (email !== undefined && email !== null && String(email).trim() !== '') {
+      if (!user.email || user.email.toLowerCase() !== String(email).trim().toLowerCase()) {
+        return res.status(400).json({ message: 'Email does not match user' });
+      }
     }
-    if (!user.otpExpiry || user.otpExpiry < Date.now()) {
+
+    if (!user.otp || !user.otpExpiry) {
+      return res.status(400).json({ message: 'No active OTP. Please request a new OTP.' });
+    }
+    if (new Date(user.otpExpiry).getTime() < Date.now()) {
+      clearOtpFields(user);
+      await user.save();
       return res.status(400).json({ message: 'OTP expired' });
+    }
+    if ((user.otpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
+      clearOtpFields(user);
+      await user.save();
+      return res.status(429).json({ message: 'Too many invalid OTP attempts. Request a new OTP.' });
+    }
+
+    if (!verifyOtpHash(String(otp).trim(), user.otp)) {
+      user.otpAttempts = (user.otpAttempts || 0) + 1;
+      if (user.otpAttempts >= MAX_OTP_ATTEMPTS) {
+        clearOtpFields(user);
+        await user.save();
+        return res.status(429).json({ message: 'Too many invalid OTP attempts. Request a new OTP.' });
+      }
+      await user.save();
+      return res.status(400).json({ message: 'Invalid OTP' });
     }
 
     const salt = await bcrypt.genSalt(10);
     user.password = await bcrypt.hash(newPassword, salt);
-    user.otp = null;
-    user.otpExpiry = null;
+    clearOtpFields(user);
     await user.save();
 
     // Evict cache so the user's next request picks up the new state
@@ -150,7 +236,7 @@ router.put('/reset-password/:userId', protect, admin, async (req, res) => {
 // @desc    Get all users (Admin only)
 router.get('/users', protect, admin, async (req, res) => {
   try {
-    const users = await User.find({}).select('-password').lean();
+    const users = await User.find({}).select(SAFE_USER_PROJECTION).lean();
     res.json(users);
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
@@ -163,7 +249,7 @@ router.get('/peers', protect, async (req, res) => {
   try {
     const users = await User
       .find({ role: 'client', isActive: { $ne: false } })
-      .select('-password -otp -otpExpiry')
+      .select(SAFE_USER_PROJECTION)
       .lean();
     res.json(users);
   } catch (error) {
@@ -176,7 +262,7 @@ router.get('/peers', protect, async (req, res) => {
 router.get('/me', protect, async (req, res) => {
   try {
     // req.user is already populated by protect middleware (cached)
-    const user = await User.findById(req.user._id).select('-password').lean();
+    const user = await User.findById(req.user._id).select(SAFE_USER_PROJECTION).lean();
     if (!user) return res.status(404).json({ message: 'User not found' });
     res.json(user);
   } catch (error) {

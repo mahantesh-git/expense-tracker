@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
-import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
 import { personalApi } from '../../utils/personalApi';
+import { fmtInr } from '../../utils/formatters';
 import type { PersonalSection } from '../../types/personal';
+import { Sheet } from '../ui/Sheet';
+import { Button } from '../ui/Button';
+import { Chip } from '../ui/Chip';
+import { Input } from '../ui/Input';
 
 interface Props {
   cycleId: string;
@@ -58,24 +60,16 @@ export const AddExpenseModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4" onClick={onClose}>
-      <div
-        className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4"
-        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
-            Add personal expense
-          </h3>
-          <button type="button" onClick={onClose} style={{ color: 'var(--text-muted)' }}>
-            <X size={18} />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <Input
-            label="Amount (₹)"
+    <Sheet open onClose={onClose} title="Add personal expense">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div
+          className="flex items-baseline gap-2 py-2"
+          style={{ borderBottom: '1px solid var(--line-strong)' }}
+        >
+          <span className="text-[28px] font-medium" style={{ color: 'var(--muted)' }}>
+            ₹
+          </span>
+          <input
             type="number"
             step="0.01"
             min="0.01"
@@ -84,56 +78,44 @@ export const AddExpenseModal: React.FC<Props> = ({
             onChange={(e) => setAmount(e.target.value)}
             autoFocus
             required
+            className="w-full bg-transparent border-0 outline-none tabular font-semibold"
+            style={{ fontSize: 34, color: 'var(--ink)' }}
           />
+        </div>
 
-          <div>
-            <label className="block text-xs font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
-              Section
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {activeSections.map((sec) => {
-                const selected = sec._id === sectionId;
-                return (
-                  <button
-                    key={sec._id}
-                    type="button"
-                    onClick={() => setSectionId(sec._id)}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-all"
-                    style={{
-                      background: selected ? 'var(--accent-dim)' : 'var(--bg-raised)',
-                      border: `1px solid ${selected ? 'var(--accent)' : 'var(--border)'}`,
-                      color: selected ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <span className="w-2 h-2 rounded-full" style={{ background: sec.color }} />
-                    <span>{sec.name}</span>
-                    <span style={{ color: sec.remaining < 0 ? 'var(--color-danger)' : 'var(--text-muted)' }}>
-                      ₹{sec.remaining.toFixed(0)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+        <div>
+          <p className="text-[13px] font-medium mb-2" style={{ color: 'var(--muted)' }}>
+            Section
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {activeSections.map((sec) => (
+              <Chip
+                key={sec._id}
+                label={`${sec.name} · ${fmtInr(sec.remaining, 0)}`}
+                selected={sec._id === sectionId}
+                onClick={() => setSectionId(sec._id)}
+              />
+            ))}
           </div>
+        </div>
 
-          <Input
-            label="Note (optional)"
-            placeholder="e.g., Groceries, Metro card"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
+        <Input
+          label="What was it for? (optional)"
+          placeholder="e.g., Groceries, Metro"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
 
-          {error && (
-            <p className="text-xs" style={{ color: 'var(--color-danger)' }}>
-              {error}
-            </p>
-          )}
+        {error && (
+          <p className="text-[13px]" style={{ color: 'var(--ink)' }}>
+            {error}
+          </p>
+        )}
 
-          <Button type="submit" size="lg" className="w-full" loading={loading}>
-            Save expense
-          </Button>
-        </form>
-      </div>
-    </div>
+        <Button type="submit" size="lg" fullWidth loading={loading}>
+          Save expense
+        </Button>
+      </form>
+    </Sheet>
   );
 };

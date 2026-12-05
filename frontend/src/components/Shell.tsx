@@ -1,72 +1,39 @@
 import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Download } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { NotificationDropdown } from './ui/NotificationDropdown';
-import { Button } from './ui/Button';
-import {
-  LayoutDashboard,
-  FileText,
-  Scale,
-  Activity,
-  Users,
-  BookOpen,
-  ArrowLeft,
-  Download,
-  Settings,
-  Wallet,
-} from 'lucide-react';
+import { Avatar } from './ui/Notebook';
 
-// ─── Logo mark ────────────────────────────────────────────
-const LogoMark = () => (
-  <div className="flex items-center gap-2.5 shrink-0">
-    <img
-      src="/favicon.svg"
-      alt="Expense Tracker Logo"
-      className="w-8 h-8 rounded-lg shrink-0"
-      style={{ boxShadow: '0 0 12px rgba(220,20,60,0.4)' }}
-    />
-    <span className="font-semibold text-sm tracking-tight hidden sm:block" style={{ color: 'var(--text-primary)' }}>
-      Expense Tracker
-    </span>
-  </div>
-);
-
-// ─── Avatar ───────────────────────────────────────────────
-const avatarColors = [
-  'var(--avatar-0)', 'var(--avatar-1)', 'var(--avatar-2)', 'var(--avatar-3)',
-  'var(--avatar-4)', 'var(--avatar-5)', 'var(--avatar-6)', 'var(--avatar-7)',
-];
-export const getAvatarColor = (name: string) => {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  return avatarColors[Math.abs(hash) % avatarColors.length];
-};
-
-// ─── Client bottom nav tabs ────────────────────────────────
 const CLIENT_TABS = [
-  { label: 'Dashboard', icon: LayoutDashboard, path: '/client' },
-  { label: 'Requests', icon: FileText, path: '/client/requests' },
-  { label: 'Balances', icon: Scale, path: '/client/balances' },
-  { label: 'Activity', icon: Activity, path: '/client/paid' },
-  { label: 'Personal', icon: Wallet, path: '/personal' },
+  { label: 'Home', path: '/client' },
+  { label: 'Requests', path: '/client/requests' },
+  { label: 'Balances', path: '/client/balances' },
+  { label: 'Activity', path: '/client/paid' },
+  { label: 'Personal', path: '/personal' },
 ];
 
-// ─── Admin top nav links ──────────────────────────────────
-const ADMIN_LINKS = [
+const ADMIN_TABS = [
   { label: 'Console', path: '/admin' },
   { label: 'Clients', path: '/admin/clients' },
   { label: 'Ledger', path: '/admin/ledger' },
   { label: 'Personal', path: '/personal' },
 ];
 
-// ─── Sub-route back detection ─────────────────────────────
 const SUB_ROUTES = [
-  '/admin/user/', '/admin/ledger', '/admin/clients',
-  '/client/paid', '/client/charged', '/client/balances', '/client/requests', '/client/ledger',
+  '/admin/user/',
+  '/admin/ledger',
+  '/admin/clients',
+  '/admin/settings',
+  '/client/paid',
+  '/client/charged',
+  '/client/balances',
+  '/client/requests',
+  '/client/ledger',
+  '/client/settings',
   '/personal/',
 ];
 
-// ─── Shell ────────────────────────────────────────────────
 interface ShellProps {
   children: React.ReactNode;
 }
@@ -76,19 +43,17 @@ export const Shell = ({ children }: ShellProps) => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // PWA install prompt state
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstallBtn, setShowInstallBtn] = useState(false);
 
   useEffect(() => {
-    // Check if already installed
     const isStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as any).standalone === true;
-    if (isStandalone) return; // already installed, no button needed
+    if (isStandalone) return;
 
     const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault(); // stop automatic mini-infobar
+      e.preventDefault();
       setDeferredPrompt(e);
       setShowInstallBtn(true);
     };
@@ -99,7 +64,6 @@ export const Shell = ({ children }: ShellProps) => {
       setDeferredPrompt(null);
     });
 
-    // On iOS/Safari the event never fires, so show button anyway
     const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
     const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
     if (isIOS || isSafari) setShowInstallBtn(true);
@@ -111,19 +75,18 @@ export const Shell = ({ children }: ShellProps) => {
 
   const handleInstallClick = async () => {
     if (deferredPrompt) {
-      (deferredPrompt as any).prompt();
-      const { outcome } = await (deferredPrompt as any).userChoice;
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
       if (outcome === 'accepted') {
         setShowInstallBtn(false);
         setDeferredPrompt(null);
       }
     } else {
-      // iOS/Safari fallback instructions
       alert(
         'To install this app:\n\n' +
-        '• Android / Chrome/Edge: Tap the menu (⋮) → "Add to Home screen"\n' +
-        '• iOS Safari: Tap Share (□↑) → "Add to Home Screen"\n' +
-        '• Desktop Chrome/Edge: Click the install icon (⊕) in the address bar'
+          'Android Chrome/Edge: Menu -> Add to Home screen\n' +
+          'iOS Safari: Share -> Add to Home Screen\n' +
+          'Desktop Chrome/Edge: Install icon in the address bar'
       );
     }
   };
@@ -132,9 +95,11 @@ export const Shell = ({ children }: ShellProps) => {
 
   const isAdmin = user.role === 'admin';
   const isClient = user.role === 'client';
+  const tabs = isAdmin ? ADMIN_TABS : CLIENT_TABS;
 
-  // Detect sub-routes (show back button instead of full nav)
-  const isSubRoute = SUB_ROUTES.some(r => location.pathname.startsWith(r) && location.pathname !== '/admin');
+  const isSubRoute = SUB_ROUTES.some(
+    (r) => location.pathname.startsWith(r) && location.pathname !== '/admin'
+  );
 
   const handleBack = () => {
     if (location.pathname.startsWith('/personal/')) navigate('/personal');
@@ -143,235 +108,180 @@ export const Shell = ({ children }: ShellProps) => {
     else navigate('/client');
   };
 
+  const isTabActive = (path: string) => {
+    if (path === '/client') return location.pathname === '/client';
+    if (path === '/admin') return location.pathname === '/admin';
+    if (path === '/client/paid') {
+      return (
+        location.pathname.startsWith('/client/paid') ||
+        location.pathname.startsWith('/client/charged') ||
+        location.pathname.startsWith('/client/ledger')
+      );
+    }
+    return location.pathname.startsWith(path);
+  };
+
   return (
-    <div className="min-h-screen" style={{ backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)' }}>
+    <div
+      className="min-h-screen flex flex-col"
+      style={{ backgroundColor: 'var(--bg)', color: 'var(--ink)' }}
+    >
+      {/* Top editorial bar */}
+      <header
+        className="sticky top-0 z-30"
+        style={{
+          backgroundColor: 'var(--bg)',
+          borderBottom: '1px solid var(--line)',
+        }}
+      >
+        <div
+          className="w-full flex items-center justify-between gap-3"
+          style={{ height: 56, padding: '0 var(--page-pad)' }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            {isSubRoute && (
+              <button
+                type="button"
+                onClick={handleBack}
+                aria-label="Go back"
+                className="inline-flex items-center gap-1.5 bg-transparent border-0 cursor-pointer p-0"
+                style={{ minHeight: 44, minWidth: 32, color: 'var(--muted)' }}
+              >
+                <ArrowLeft size={18} />
+              </button>
+            )}
 
-      {/* ── Top Shell Nav ── */}
-      <nav className="shell-nav">
-        {/* Left: Logo + back or admin links */}
-        <div className="flex items-center gap-3 flex-1 min-w-0">
-          {isSubRoute ? (
             <button
-              onClick={handleBack}
-              className="flex items-center gap-1.5 text-xs font-medium transition-colors"
-              style={{ color: 'var(--text-secondary)' }}
-              onMouseEnter={e => (e.currentTarget.style.color = 'var(--text-primary)')}
-              onMouseLeave={e => (e.currentTarget.style.color = 'var(--text-secondary)')}
+              type="button"
+              onClick={() => navigate(isAdmin ? '/admin' : '/client')}
+              className="flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer shrink-0"
+              style={{ minHeight: 44 }}
             >
-              <ArrowLeft size={15} />
-              <span className="hidden sm:inline">Back</span>
+              <span
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[13px] font-semibold"
+                style={{
+                  border: '1px solid var(--line-strong)',
+                  color: 'var(--ink)',
+                }}
+              >
+                ₹
+              </span>
+              <span
+                className="text-[16px] font-semibold tracking-tight"
+                style={{ color: 'var(--ink)' }}
+              >
+                Expense Tracker
+              </span>
+              {isAdmin && (
+                <span className="text-[13px] font-medium" style={{ color: 'var(--muted)' }}>
+                  · Admin
+                </span>
+              )}
             </button>
-          ) : null}
+          </div>
 
-          <LogoMark />
-
-          {/* Admin nav links — desktop */}
-          {isAdmin && !isSubRoute && (
-            <div className="hidden md:flex items-center gap-1 ml-2">
-              {ADMIN_LINKS.map(link => {
-                const isActive = link.path === '/admin'
-                  ? location.pathname === '/admin'
-                  : location.pathname.startsWith(link.path);
-                return (
-                  <button
-                    key={link.path}
-                    onClick={() => navigate(link.path)}
-                    className="px-3 py-1.5 rounded-md text-xs font-medium transition-all"
-                    style={{
-                      color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
-                      background: isActive ? 'var(--bg-hover)' : 'transparent',
-                    }}
-                    onMouseEnter={e => { if (!isActive) e.currentTarget.style.color = 'var(--text-secondary)'; }}
-                    onMouseLeave={e => { if (!isActive) e.currentTarget.style.color = 'var(--text-muted)'; }}
-                  >
-                    {link.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Client nav links — desktop */}
-          {isClient && (
-            <div className="hidden md:flex items-center gap-1 ml-2">
-              {CLIENT_TABS.map(tab => {
-                const isActive = tab.path === '/client'
-                  ? location.pathname === '/client'
-                  : location.pathname.startsWith(tab.path);
+          {/* Desktop inline text tabs */}
+          {(isClient || isAdmin) && (
+            <nav className="hidden md:flex items-center gap-4">
+              {tabs.map((tab) => {
+                const active = isTabActive(tab.path);
                 return (
                   <button
                     key={tab.path}
+                    type="button"
                     onClick={() => navigate(tab.path)}
-                    className="px-3 py-1.5 rounded-md text-xs font-medium transition-all"
+                    className="bg-transparent border-0 cursor-pointer px-1 text-[14px]"
                     style={{
-                      color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
-                      background: isActive ? 'var(--bg-hover)' : 'transparent',
+                      minHeight: 44,
+                      fontWeight: active ? 600 : 400,
+                      color: active ? 'var(--ink)' : 'var(--muted)',
                     }}
-                    onMouseEnter={e => { if (!isActive) e.currentTarget.style.color = 'var(--text-secondary)'; }}
-                    onMouseLeave={e => { if (!isActive) e.currentTarget.style.color = 'var(--text-muted)'; }}
                   >
                     {tab.label}
                   </button>
                 );
               })}
-            </div>
-          )}
-        </div>
-
-        {/* Right: Install + user pill + notifications + signout */}
-        <div className="flex items-center gap-2 shrink-0">
-
-          {/* PWA Install Button */}
-          {showInstallBtn && (
-            <button
-              onClick={handleInstallClick}
-              title="Install App to Home Screen"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all shrink-0"
-              style={{
-                background: 'linear-gradient(135deg, rgba(220,20,60,0.18) 0%, rgba(160,40,64,0.12) 100%)',
-                color: 'var(--accent)',
-                border: '1px solid rgba(220,20,60,0.35)',
-              }}
-            >
-              <Download size={13} />
-              <span className="hidden sm:inline">Install App</span>
-            </button>
+            </nav>
           )}
 
-          <div
-            onClick={() => navigate(isAdmin ? '/admin/settings' : '/client/settings')}
-            className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
-            style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)' }}
-            title="Profile Settings"
-          >
-            <div
-              className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] font-bold"
-              style={{ background: getAvatarColor(user.username ?? 'U') }}
-            >
-              {(user.username ?? 'U').charAt(0).toUpperCase()}
-            </div>
-            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {user.username}
-            </span>
-            {isAdmin && (
-              <span
-                className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full uppercase tracking-wide"
-                style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}
-              >
-                Admin
-              </span>
-            )}
-          </div>
-
-          <NotificationDropdown />
-          
-          <button 
-            onClick={() => navigate(isAdmin ? '/admin/settings' : '/client/settings')}
-            className="p-1.5 rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10 sm:hidden"
-            style={{ color: 'var(--text-secondary)' }}
-            title="Settings"
-          >
-            <Settings size={18} />
-          </button>
-
-          <Button variant="ghost" size="sm" onClick={logout} className="text-xs hidden sm:inline-flex">
-            Sign Out
-          </Button>
-
-        </div>
-      </nav>
-
-      {/* ── Page Content ── */}
-      <div className={`shell-content ${isClient ? 'shell-content-client' : ''}`}>
-        {children}
-      </div>
-
-      {/* ── Client Mobile Bottom Tab Bar ── */}
-      {isClient && (
-        <div className="shell-bottom md:hidden">
-          {CLIENT_TABS.map(tab => {
-            const Icon = tab.icon;
-            const isActive = tab.path === '/client'
-              ? location.pathname === '/client'
-              : location.pathname.startsWith(tab.path);
-            return (
+          {/* Right actions */}
+          <div className="flex items-center gap-1 shrink-0">
+            {showInstallBtn && (
               <button
-                key={tab.path}
-                onClick={() => navigate(tab.path)}
-                className="flex-1 flex flex-col items-center justify-center gap-1 transition-all"
+                type="button"
+                onClick={handleInstallClick}
+                title="Install App"
+                className="inline-flex items-center gap-1.5 bg-transparent cursor-pointer px-2.5 text-[13px] font-medium"
                 style={{
-                  color: isActive ? 'var(--accent)' : 'var(--text-muted)',
-                  background: 'transparent',
-                  border: 'none',
-                  cursor: 'pointer',
-                  paddingBottom: 'env(safe-area-inset-bottom, 0)',
+                  minHeight: 36,
+                  borderRadius: 'var(--radius-chip)',
+                  border: '1px solid var(--line-strong)',
+                  color: 'var(--ink)',
                 }}
               >
-                <Icon
-                  size={20}
-                  strokeWidth={isActive ? 2.5 : 1.75}
+                <Download size={13} />
+                <span className="hidden sm:inline">Install</span>
+              </button>
+            )}
+
+            <NotificationDropdown />
+
+            <button
+              type="button"
+              onClick={() => navigate(isAdmin ? '/admin/settings' : '/client/settings')}
+              title="Profile & Settings"
+              className="inline-flex items-center justify-center bg-transparent border-0 cursor-pointer p-1"
+              style={{ minWidth: 44, minHeight: 44 }}
+            >
+              <Avatar name={user.username || 'U'} size={30} />
+            </button>
+
+            <button
+              type="button"
+              onClick={logout}
+              className="hidden sm:inline-flex items-center bg-transparent border-0 cursor-pointer text-[13px] font-medium px-2"
+              style={{ minHeight: 44, color: 'var(--muted)' }}
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main content */}
+      <main className="flex-1 pb-20 md:pb-8">{children}</main>
+
+      {/* Mobile simple text bottom tabs */}
+      {(isClient || isAdmin) && (
+        <nav
+          className="fixed bottom-0 inset-x-0 z-30 md:hidden"
+          style={{
+            backgroundColor: 'var(--bg)',
+            borderTop: '1px solid var(--line)',
+            paddingBottom: 'env(safe-area-inset-bottom, 0)',
+          }}
+        >
+          <div className="flex items-center h-[52px]">
+            {tabs.map((tab) => {
+              const active = isTabActive(tab.path);
+              return (
+                <button
+                  key={tab.path}
+                  type="button"
+                  onClick={() => navigate(tab.path)}
+                  className="flex-1 flex items-center justify-center bg-transparent border-0 cursor-pointer text-[13px] truncate px-1"
                   style={{
-                    filter: isActive ? 'drop-shadow(0 0 6px var(--accent))' : 'none',
-                    transition: 'filter 0.2s ease',
+                    minHeight: 44,
+                    fontWeight: active ? 600 : 400,
+                    color: active ? 'var(--ink)' : 'var(--muted)',
                   }}
-                />
-                <span
-                  className="text-[9px] font-medium tracking-wide"
-                  style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)' }}
                 >
                   {tab.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Admin mobile bottom nav */}
-      {isAdmin && (
-        <div className="shell-bottom md:hidden">
-          {ADMIN_LINKS.map(link => {
-            const Icon = link.path === '/admin'
-              ? LayoutDashboard
-              : link.path === '/personal'
-                ? Wallet
-                : link.path.includes('clients')
-                  ? Users
-                  : BookOpen;
-            const isActive = link.path === '/admin'
-              ? location.pathname === '/admin'
-              : location.pathname.startsWith(link.path);
-            return (
-              <button
-                key={link.path}
-                onClick={() => navigate(link.path)}
-                className="flex-1 flex flex-col items-center justify-center gap-1 transition-all"
-                style={{
-                  color: isActive ? 'var(--accent)' : 'var(--text-muted)',
-                  background: 'transparent',
-                  border: 'none',
-                  cursor: 'pointer',
-                  paddingBottom: 'env(safe-area-inset-bottom, 0)',
-                }}
-              >
-                <Icon
-                  size={20}
-                  strokeWidth={isActive ? 2.5 : 1.75}
-                  style={{
-                    filter: isActive ? 'drop-shadow(0 0 6px var(--accent))' : 'none',
-                    transition: 'filter 0.2s ease',
-                  }}
-                />
-                <span
-                  className="text-[9px] font-medium tracking-wide"
-                  style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)' }}
-                >
-                  {link.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       )}
     </div>
   );

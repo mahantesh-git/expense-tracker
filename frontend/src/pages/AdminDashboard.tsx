@@ -1,503 +1,444 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Button } from '../components/ui/Button';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../utils/api';
-import { SkeletonStats, SkeletonRow } from '../components/ui/Skeleton';
-import AnimatedNumber from '../components/ui/AnimatedNumber';
-import { getAvatarColor } from '../components/Shell';
-import {
-  TrendingUp,
-  Users,
-  Clock,
-  CheckCircle2,
-  XCircle,
-  CircleDot,
-  UserX,
-  ShieldOff,
-} from 'lucide-react';
+import { fmtInr, fmtNotebookDate, splitItemAndAmount } from '../utils/formatters';
+import { Button } from '../components/ui/Button';
+import { Chip } from '../components/ui/Chip';
+import { Row } from '../components/ui/Row';
+import { Sheet } from '../components/ui/Sheet';
+import { Amount } from '../components/ui/Amount';
+import { Input } from '../components/ui/Input';
+import { Avatar, HeroMetric, SectionHeader, StatusBadge } from '../components/ui/Notebook';
 
-// ─── Types ────────────────────────────────────
-type RequestStatus = 'pending' | 'approved' | 'rejected';
+interface UserRecord {
+  _id: string;
+  username: string;
+  email: string;
+  role: 'admin' | 'client';
+  isActive?: boolean;
+}
 
-// ─── Stat Card ───────────────────────────────
-const StatCard = ({
-  label,
-  value,
-  prefix,
-  decimals,
-  icon: Icon,
-  valueColor,
-  accent,
-  suffix,
-}: {
-  label: string;
-  value: number;
-  prefix?: string;
-  decimals?: number;
-  icon: React.ElementType;
-  valueColor?: string;
-  accent?: boolean;
-  suffix?: React.ReactNode;
-}) => (
-  <div className={accent ? 'stat-card p-5' : 'glass-panel p-5 card-hover'}>
-    <div className="flex items-start justify-between mb-3">
-      <p className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>{label}</p>
-      <div
-        className="w-7 h-7 rounded-lg flex items-center justify-center"
-        style={{ background: accent ? 'var(--accent-dim)' : 'var(--bg-hover)' }}
-      >
-        <Icon size={14} style={{ color: accent ? 'var(--accent)' : 'var(--text-secondary)' }} />
-      </div>
-    </div>
-    <div className="flex items-end gap-2">
-      <p className="text-3xl font-bold tracking-tight" style={{ color: valueColor ?? 'var(--text-primary)', letterSpacing: '-0.03em' }}>
-        <AnimatedNumber value={value} prefix={prefix} decimals={decimals ?? 2} duration={600} />
-      </p>
-      {suffix}
-    </div>
-  </div>
-);
+interface RequestSplit {
+  user?: { _id: string; username: string } | string;
+  amountOwed: number;
+}
 
-// ─── Status badge ─────────────────────────────
-const StatusBadge = ({ status }: { status: RequestStatus }) => {
-  const map: Record<RequestStatus, { cls: string; icon: string; label: string }> = {
-    pending: { cls: 'badge badge-pending', icon: '⏳', label: 'Pending' },
-    approved: { cls: 'badge badge-approved', icon: '✓', label: 'Approved' },
-    rejected: { cls: 'badge badge-rejected', icon: '✕', label: 'Rejected' },
-  };
-  const { cls, icon, label } = map[status];
-  return <span className={cls}>{icon} {label}</span>;
-};
+interface ExpenseRequestRecord {
+  _id: string;
+  description: string;
+  amount: number;
+  splitType: 'equal' | 'custom';
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  adminNote?: string;
+  createdAt?: string;
+  date?: string;
+  requester?: { _id: string; username: string } | string;
+  splits: RequestSplit[];
+}
 
-const AdminDashboard = () => {
+interface AdminSummary {
+  totalVolume: number;
+  expenseCount: number;
+  settlementCount: number;
+}
 
-  const [users, setUsers] = useState<any[]>([]);
-  const [requests, setRequests] = useState<any[]>([]);
-  const [expenses, setExpenses] = useState<any[]>([]);
+type StatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
 
-  // Filter / search / pagination state
-  const [reqFilter, setReqFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+const PAGE_SIZE = 5;
+
+export default function AdminDashboard() {
+  const navigate = useNavigate();
+  const [users, setUsers] = useState<UserRecord[]>([]);
+  const [requests, setRequests] = useState<ExpenseRequestRecord[]>([]);
+  const [summary, setSummary] = useState<AdminSummary>({
+    totalVolume: 0,
+    expenseCount: 0,
+    settlementCount: 0,
+  });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending');
+  const [payerFilter, setPayerFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [payerFilter, setPayerFilter] = useState('all');
-  const [currentPage, setCurrentPage] = useState(1);
-  const PAGE_SIZE = 5;
+  const [page, setPage] = useState(1);
 
-  const [dataLoading, setDataLoading] = useState(true);
+  const [actionId, setActionId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<ExpenseRequestRecord | null>(null);
+  const [rejectNote, setRejectNote] = useState('');
 
-  // Per-request action state
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [rejectNotes, setRejectNotes] = useState<Record<string, string>>({});
-  const [rejectOpen, setRejectOpen] = useState<string | null>(null);
-
-  const fetchData = useCallback(async (showSkeleton = false) => {
-    if (showSkeleton) setDataLoading(true);
+  const loadData = async () => {
+    setError('');
     try {
-      const [usersRes, expRes, reqRes] = await Promise.all([
+      const [usersRes, reqRes] = await Promise.all([
         api.get('/auth/users'),
-        api.get('/expenses'),
         api.get('/expense-requests'),
       ]);
-      setUsers(usersRes.data.filter((u: any) => u.role !== 'admin'));
-      setExpenses(expRes.data);
-      setRequests(reqRes.data);
-    } catch (error) {
-      console.error('Failed to fetch admin data', error);
+      setUsers(Array.isArray(usersRes.data) ? usersRes.data : []);
+      setRequests(Array.isArray(reqRes.data) ? reqRes.data : []);
+
+      try {
+        const sumRes = await api.get('/expenses/admin-summary');
+        setSummary({
+          totalVolume: Number(sumRes.data?.totalVolume) || 0,
+          expenseCount: Number(sumRes.data?.expenseCount) || 0,
+          settlementCount: Number(sumRes.data?.settlementCount) || 0,
+        });
+      } catch (sumErr: any) {
+        if (sumErr?.response?.status === 404) {
+          const expRes = await api.get('/expenses');
+          const list = Array.isArray(expRes.data) ? expRes.data : expRes.data?.items || [];
+          const vol = list.reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0);
+          setSummary({
+            totalVolume: vol,
+            expenseCount: list.length,
+            settlementCount: 0,
+          });
+        }
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to load admin overview.');
     } finally {
-      setDataLoading(false);
+      setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
-    fetchData(requests.length === 0);
-    const interval = setInterval(() => fetchData(false), 10000);
-    return () => clearInterval(interval);
-  }, [fetchData]);
+    loadData();
+  }, []);
 
-  // ─── Approve ─────────────────────────────────
-  const handleApprove = async (id: string) => {
-    setActionLoading(id);
-    try {
-      await api.put(`/expense-requests/${id}/approve`);
-      fetchData();
-    } catch (error: any) {
-      alert(error?.response?.data?.message || 'Approval failed');
-    } finally {
-      setActionLoading(null);
+  const userNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    users.forEach((u) => map.set(u._id, u.username));
+    return map;
+  }, [users]);
+
+  const clients = useMemo(() => users.filter((u) => u.role === 'client'), [users]);
+  const activeClients = useMemo(() => clients.filter((c) => c.isActive !== false), [clients]);
+  const inactiveClients = useMemo(() => clients.filter((c) => c.isActive === false), [clients]);
+
+  const counts = useMemo(() => {
+    const c = { pending: 0, approved: 0, rejected: 0, all: requests.length };
+    requests.forEach((r) => {
+      if (r.status === 'pending') c.pending += 1;
+      else if (r.status === 'approved') c.approved += 1;
+      else if (r.status === 'rejected') c.rejected += 1;
+    });
+    return c;
+  }, [requests]);
+
+  const getRequesterId = (r: ExpenseRequestRecord) =>
+    typeof r.requester === 'string' ? r.requester : r.requester?._id || '';
+
+  const getRequesterName = useCallback((r: ExpenseRequestRecord) => {
+    if (r.requester && typeof r.requester === 'object' && r.requester.username) {
+      return r.requester.username;
     }
-  };
+    return userNameById.get(getRequesterId(r)) || 'Member';
+  }, [userNameById]);
 
-  // ─── Reject ──────────────────────────────────
-  const handleReject = async (id: string) => {
-    setActionLoading(id);
-    try {
-      await api.put(`/expense-requests/${id}/reject`, {
-        adminNote: rejectNotes[id] || 'Rejected by admin',
-      });
-      setRejectOpen(null);
-      setRejectNotes(prev => { const n = { ...prev }; delete n[id]; return n; });
-      fetchData();
-    } catch (error: any) {
-      alert(error?.response?.data?.message || 'Rejection failed');
-    } finally {
-      setActionLoading(null);
-    }
-  };
+  const filteredRequests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return requests.filter((r) => {
+      if (statusFilter !== 'all' && r.status !== statusFilter) return false;
+      if (payerFilter !== 'all' && getRequesterId(r) !== payerFilter) return false;
+      if (!q) return true;
+      const reqName = getRequesterName(r).toLowerCase();
+      return r.description.toLowerCase().includes(q) || reqName.includes(q);
+    });
+  }, [requests, statusFilter, payerFilter, searchQuery, getRequesterName]);
 
-  // ─── Derived ─────────────────────────────────
-  const totalSpentGlobal = expenses.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
-  const pendingCount = requests.filter(r => r.status === 'pending').length;
-  const activeClients = users.filter(u => u.isActive !== false);
-  const deactivatedClients = users.filter(u => u.isActive === false);
-
-  const uniquePayers = Array.from(
-    new Map(requests.map(r => [r.requestedBy?._id, r.requestedBy?.username])).entries()
-  ).filter(([id]) => id);
-
-  const filteredRequests = requests.filter(r => {
-    if (reqFilter !== 'all' && r.status !== reqFilter) return false;
-    if (payerFilter !== 'all' && r.requestedBy?._id !== payerFilter) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        r.description?.toLowerCase().includes(q) ||
-        r.requestedBy?.username?.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  useEffect(() => {
+    setPage(1);
+  }, [statusFilter, payerFilter, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
-  const paginatedRequests = filteredRequests.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const paginatedRequests = filteredRequests.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const handleFilterChange = (newFilter: typeof reqFilter) => {
-    setReqFilter(newFilter);
-    setCurrentPage(1);
+  const handleApprove = async (id: string) => {
+    setActionId(id);
+    setError('');
+    try {
+      await api.put(`/expense-requests/${id}/approve`);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to approve request.');
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const handleReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    setActionId(rejectTarget._id);
+    setError('');
+    try {
+      await api.put(`/expense-requests/${rejectTarget._id}/reject`, {
+        adminNote: rejectNote.trim() || undefined,
+      });
+      setRejectTarget(null);
+      setRejectNote('');
+      await loadData();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to reject request.');
+    } finally {
+      setActionId(null);
+    }
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-6 w-full page-enter">
+    <div className="nb-page">
+      <HeroMetric
+        label="Total recorded"
+        amount={summary.totalVolume}
+        subtitle={`${summary.expenseCount} expenses · ${counts.pending} pending · ${activeClients.length} active clients`}
+      />
 
-      {dataLoading ? <SkeletonStats count={4} /> : (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <StatCard
-            label="Global Volume"
-            value={totalSpentGlobal}
-            prefix="₹"
-            icon={TrendingUp}
-            accent
-          />
-          <StatCard
-            label="Active Clients"
-            value={activeClients.length}
-            decimals={0}
-            icon={Users}
-          />
-          <StatCard
-            label="Deactivated"
-            value={deactivatedClients.length}
-            decimals={0}
-            icon={UserX}
-            valueColor={deactivatedClients.length > 0 ? 'var(--color-danger)' : 'var(--text-primary)'}
-          />
-          <div className="col-span-2 sm:col-span-1">
-            <StatCard
-              label="Pending Requests"
-              value={pendingCount}
-              decimals={0}
-              icon={Clock}
-              valueColor={pendingCount > 0 ? 'var(--color-warning)' : 'var(--text-primary)'}
-              suffix={pendingCount > 0 ? (
-                <span className="w-2.5 h-2.5 bg-amber-400 rounded-full animate-pulse mb-1.5" />
-              ) : undefined}
-            />
-          </div>
+      {error && (
+        <div
+          className="mb-4 px-3 py-2.5 text-[14px]"
+          style={{
+            border: '1px solid var(--negative)',
+            color: 'var(--negative)',
+            borderRadius: 'var(--radius-btn)',
+          }}
+        >
+          {error}
         </div>
       )}
 
-      {/* ── Deactivated Clients Panel ────────────── */}
-      {!dataLoading && deactivatedClients.length > 0 && (
-        <div className="glass-panel p-5">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: 'rgba(239,68,68,0.12)' }}>
-              <ShieldOff size={14} style={{ color: 'var(--color-danger)' }} />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>Deactivated Accounts</h2>
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{deactivatedClients.length} client{deactivatedClients.length !== 1 ? 's' : ''} currently suspended</p>
-            </div>
-          </div>
-          <div className="space-y-2">
-            {deactivatedClients.map((u: any) => (
+      <SectionHeader
+        title="Approval queue"
+        actionLabel="Clients"
+        onAction={() => navigate('/admin/clients')}
+      />
+
+      <div className="flex flex-wrap gap-2 mb-4">
+        <Chip
+          label={`Pending (${counts.pending})`}
+          selected={statusFilter === 'pending'}
+          onClick={() => setStatusFilter('pending')}
+        />
+        <Chip
+          label={`Approved (${counts.approved})`}
+          selected={statusFilter === 'approved'}
+          onClick={() => setStatusFilter('approved')}
+        />
+        <Chip
+          label={`Rejected (${counts.rejected})`}
+          selected={statusFilter === 'rejected'}
+          onClick={() => setStatusFilter('rejected')}
+        />
+        <Chip
+          label={`All (${counts.all})`}
+          selected={statusFilter === 'all'}
+          onClick={() => setStatusFilter('all')}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+        <Input
+          placeholder="Search description or member..."
+          value={searchQuery}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
+        />
+        <select
+          className="nb-select"
+          value={payerFilter}
+          onChange={(e) => setPayerFilter(e.target.value)}
+          aria-label="Filter by member"
+        >
+          <option value="all">All members</option>
+          {clients.map((c) => (
+            <option key={c._id} value={c._id}>
+              {c.username}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {loading ? (
+        <p className="py-6 text-[14px]" style={{ color: 'var(--muted)' }}>
+          Loading requests...
+        </p>
+      ) : paginatedRequests.length === 0 ? (
+        <p className="py-6 text-[14px]" style={{ color: 'var(--muted)' }}>
+          No expense requests match these filters.
+        </p>
+      ) : (
+        <div>
+          {paginatedRequests.map((req, idx) => {
+            const parsed = splitItemAndAmount(req.description);
+            const payerName = getRequesterName(req);
+            const dateLabel = fmtNotebookDate(req.createdAt || req.date);
+            const splitNames = req.splits
+              .map((s) => {
+                const name =
+                  typeof s.user === 'object' && s.user?.username
+                    ? s.user.username
+                    : userNameById.get(String(s.user || '')) || 'Member';
+                return `${name} ${fmtInr(s.amountOwed)}`;
+              })
+              .join(' · ');
+
+            return (
               <div
-                key={u._id}
-                className="flex items-center justify-between p-3 rounded-xl"
-                style={{ background: 'var(--bg-raised)', border: '1px solid rgba(239,68,68,0.2)' }}
+                key={req._id}
+                className="py-3.5"
+                style={{
+                  borderBottom:
+                    idx === paginatedRequests.length - 1 ? 'none' : '1px solid var(--line)',
+                }}
               >
-                <div className="flex items-center gap-3">
-                  <div
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 opacity-50"
-                    style={{ background: 'var(--bg-hover)', color: 'var(--text-muted)', border: '1px solid var(--border)' }}
-                  >
-                    {u.username.charAt(0).toUpperCase()}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className="text-[15px] font-medium truncate"
+                      style={{ color: 'var(--ink)' }}
+                    >
+                      {parsed.name}
+                    </div>
+                    <div className="text-[13px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                      {payerName} · {dateLabel} ·{' '}
+                      {req.splitType === 'custom' ? 'Custom' : 'Equally'}
+                    </div>
+                    {splitNames && (
+                      <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>
+                        {splitNames}
+                      </div>
+                    )}
+                    {req.adminNote && (
+                      <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>
+                        Note: {req.adminNote}
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <p className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>{u.username}</p>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{u.email || 'No email'}</p>
+                  <div className="flex flex-col items-end shrink-0 gap-1">
+                    <Amount amount={req.amount} />
+                    <StatusBadge status={req.status} />
                   </div>
                 </div>
-                <span className="px-2 py-0.5 text-[10px] font-medium bg-red-950/40 text-red-400 border border-red-900/60 rounded-full">Deactivated</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
-      {/* ── Requests Panel ─────────────────────── */}
-      <div className="glass-panel p-5">
-        <div className="flex items-center justify-between mb-5">
-          <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>Expense Requests</h2>
-            {pendingCount > 0 && (
-              <span
-                className="badge badge-pending"
-                style={{ animation: 'badgePop 0.3s cubic-bezier(0.22,1,0.36,1) both' }}
-              >
-                {pendingCount} pending
-              </span>
-            )}
-          </div>
-          
-        </div>
-
-        {/* ── Search + Filters ── */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-4">
-          <input
-            type="text"
-            placeholder="Search by description or requester…"
-            value={searchQuery}
-            onChange={e => { setSearchQuery(e.target.value); setCurrentPage(1); }}
-            className="input-field flex-1"
-          />
-          <select
-            value={payerFilter}
-            onChange={e => { setPayerFilter(e.target.value); setCurrentPage(1); }}
-            className="select-field"
-          >
-            <option value="all">All Requesters</option>
-            {uniquePayers.map(([id, name]) => (
-              <option key={id} value={id}>{name}</option>
-            ))}
-          </select>
-        </div>
-
-        {/* ── Status Tabs ── */}
-        <div className="tab-pill w-fit mb-4">
-          {(['pending', 'approved', 'rejected', 'all'] as const).map(f => (
-            <button
-              key={f}
-              onClick={() => handleFilterChange(f)}
-              className={`tab-pill-item ${reqFilter === f ? 'active' : ''}`}
-            >
-              {f.charAt(0).toUpperCase() + f.slice(1)}
-            </button>
-          ))}
-        </div>
-
-        {/* Results count */}
-        {!dataLoading && (
-          <p className="text-xs mb-3" style={{ color: 'var(--text-muted)' }}>
-            Showing {Math.min((currentPage - 1) * PAGE_SIZE + 1, filteredRequests.length || 0)}–{Math.min(currentPage * PAGE_SIZE, filteredRequests.length)} of {filteredRequests.length} requests
-          </p>
-        )}
-
-        {dataLoading ? (
-          <div className="space-y-3">
-            {[1, 2, 3].map(i => <SkeletonRow key={i} />)}
-          </div>
-        ) : paginatedRequests.length === 0 ? (
-          <div className="py-14 text-center space-y-3">
-            <div
-              className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center"
-              style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)' }}
-            >
-              <CheckCircle2 size={24} style={{ color: 'var(--text-muted)' }} />
-            </div>
-            <p className="font-medium text-sm" style={{ color: 'var(--text-secondary)' }}>
-              {reqFilter === 'pending' ? 'All caught up!' : 'No requests match your filters.'}
-            </p>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {reqFilter === 'pending' ? 'No pending requests at this time.' : 'Try adjusting your search or filter.'}
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
-              {paginatedRequests.map(req => {
-                const avatarColor = getAvatarColor(req.requestedBy?.username ?? 'U');
-                return (
-                  <div
-                    key={req._id}
-                    className="p-4 rounded-xl card-hover"
-                    style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)' }}
-                  >
-                    {/* Header row */}
-                    <div className="flex items-start gap-3">
-                      {/* Avatar */}
-                      <div className="avatar-ring shrink-0" style={{ background: avatarColor, color: '#fff' }}>
-                        {(req.requestedBy?.username ?? 'U').charAt(0).toUpperCase()}
-                      </div>
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap mb-1">
-                          <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {req.description}
-                          </p>
-                          <StatusBadge status={req.status as RequestStatus} />
-                        </div>
-                        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                          by <span style={{ color: 'var(--text-secondary)' }}>{req.requestedBy?.username}</span>
-                          {' · '}
-                          {new Date(req.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                          {' · '}
-                          {req.splitType === 'equal' ? 'Equal split' : 'Custom split'}
-                        </p>
-                      </div>
-
-                      <p className="text-lg font-bold shrink-0" style={{ color: 'var(--text-primary)' }}>
-                        ₹{req.amount.toFixed(2)}
-                      </p>
-                    </div>
-
-                    {/* Split breakdown */}
-                    {req.splits && req.splits.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mt-3">
-                        {req.splits.map((s: any, idx: number) => (
-                          <span
-                            key={idx}
-                            className="text-[11px] px-2 py-1 rounded-md"
-                            style={{ background: 'var(--accent-dim)', color: 'var(--text-secondary)', border: '1px solid rgba(224,61,82,0.2)' }}
-                          >
-                            {s.user?.username}: <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>₹{s.amountOwed.toFixed(2)}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Admin note */}
-                    {req.adminNote && req.status !== 'pending' && (
-                      <div
-                        className="mt-3 p-2.5 rounded-lg text-xs"
-                        style={{
-                          background: req.status === 'rejected' ? 'rgba(248,113,113,0.08)' : 'rgba(52,211,153,0.08)',
-                          border: `1px solid ${req.status === 'rejected' ? 'rgba(248,113,113,0.2)' : 'rgba(52,211,153,0.2)'}`,
-                          color: req.status === 'rejected' ? 'var(--color-danger)' : 'var(--color-success)',
-                        }}
-                      >
-                        <span className="font-medium">Note: </span>{req.adminNote}
-                      </div>
-                    )}
-
-                    {/* Action buttons */}
-                    {req.status === 'pending' && (
-                      <div className="mt-3 space-y-2">
-                        {rejectOpen === req._id ? (
-                          <div className="flex gap-2">
-                            <input
-                              autoFocus
-                              type="text"
-                              placeholder="Rejection reason (optional)"
-                              value={rejectNotes[req._id] || ''}
-                              onChange={e => setRejectNotes(prev => ({ ...prev, [req._id]: e.target.value }))}
-                              className="input-field flex-1"
-                            />
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              onClick={() => handleReject(req._id)}
-                              disabled={actionLoading === req._id}
-                              className="shrink-0"
-                            >
-                              {actionLoading === req._id ? '…' : 'Reject'}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setRejectOpen(null)}
-                              className="shrink-0"
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex gap-2 justify-end">
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              onClick={() => setRejectOpen(req._id)}
-                            >
-                              <XCircle size={13} /> Reject
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="success"
-                              onClick={() => handleApprove(req._id)}
-                              disabled={actionLoading === req._id}
-                            >
-                              {actionLoading === req._id
-                                ? <><CircleDot size={13} className="animate-spin" /> Approving…</>
-                                : <><CheckCircle2 size={13} /> Approve</>
-                              }
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between pt-4 mt-4" style={{ borderTop: '1px solid var(--border)' }}>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Page {currentPage} of {totalPages}
-                </p>
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost" size="sm" className="px-3"
-                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                    disabled={currentPage === 1}
-                  >
-                    ← Prev
-                  </Button>
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(pg => (
-                    <button
-                      key={pg}
-                      onClick={() => setCurrentPage(pg)}
-                      className="w-7 h-7 rounded-lg text-xs font-medium transition-all"
-                      style={{
-                        background: pg === currentPage ? 'var(--bg-hover)' : 'transparent',
-                        color: pg === currentPage ? 'var(--text-primary)' : 'var(--text-muted)',
+                {req.status === 'pending' && (
+                  <div className="flex gap-2 mt-3">
+                    <Button
+                      size="sm"
+                      loading={actionId === req._id}
+                      onClick={() => handleApprove(req._id)}
+                    >
+                      Approve
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={actionId === req._id}
+                      onClick={() => {
+                        setRejectTarget(req);
+                        setRejectNote('');
                       }}
                     >
-                      {pg}
-                    </button>
-                  ))}
-                  <Button
-                    variant="ghost" size="sm" className="px-3"
-                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                    disabled={currentPage === totalPages}
-                  >
-                    Next →
-                  </Button>
-                </div>
+                      Reject
+                    </Button>
+                  </div>
+                )}
               </div>
-            )}
-          </>
+            );
+          })}
+
+          {totalPages > 1 && (
+            <div
+              className="flex items-center justify-between pt-4 mt-2"
+              style={{ borderTop: '1px solid var(--line)' }}
+            >
+              <span className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                Page {page} of {totalPages}
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {inactiveClients.length > 0 && (
+        <>
+          <SectionHeader
+            title={`Suspended accounts (${inactiveClients.length})`}
+            actionLabel="All clients"
+            onAction={() => navigate('/admin/clients')}
+          />
+          <div>
+            {inactiveClients.map((u, idx) => (
+              <Row
+                key={u._id}
+                leading={<Avatar name={u.username} />}
+                title={u.username}
+                subtitle={u.email}
+                trailing={<StatusBadge status="suspended" />}
+                showDivider={idx < inactiveClients.length - 1}
+                onClick={() => navigate(`/admin/user/${u._id}`)}
+              />
+            ))}
+          </div>
+        </>
+      )}
+
+      <Sheet
+        open={Boolean(rejectTarget)}
+        onClose={() => setRejectTarget(null)}
+        title="Reject expense request"
+      >
+        {rejectTarget && (
+          <form onSubmit={handleReject} className="space-y-4">
+            <div className="text-[14px]" style={{ color: 'var(--muted)' }}>
+              {splitItemAndAmount(rejectTarget.description).name} ·{' '}
+              <span className="tabular font-medium" style={{ color: 'var(--ink)' }}>
+                {fmtInr(rejectTarget.amount)}
+              </span>
+            </div>
+            <Input
+              label="Reason (optional)"
+              placeholder="Add a note for the requester..."
+              value={rejectNote}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setRejectNote(e.target.value)}
+            />
+            <div className="flex gap-2 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="flex-1"
+                onClick={() => setRejectTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                className="flex-1"
+                loading={actionId === rejectTarget._id}
+              >
+                Reject request
+              </Button>
+            </div>
+          </form>
         )}
-      </div>
+      </Sheet>
     </div>
   );
-};
-
-export default AdminDashboard;
+}

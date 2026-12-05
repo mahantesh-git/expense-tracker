@@ -1,57 +1,77 @@
 import React from 'react';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'success';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'success';
   size?: 'sm' | 'md' | 'lg';
   loading?: boolean;
+  fullWidth?: boolean;
 }
 
 export const Button: React.FC<ButtonProps> = ({
   children,
   variant = 'primary',
   size = 'md',
-  className = '',
   loading = false,
+  fullWidth = false,
+  className = '',
   disabled,
+  style,
   ...props
 }) => {
-  const base = [
-    'inline-flex items-center justify-center rounded-lg font-medium',
-    'transition-all duration-150 ease-out',
-    'focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-offset-[var(--bg-base)]',
-    'active:scale-95 active:brightness-90',
-    'select-none cursor-pointer',
-  ].join(' ');
+  const normalizedVariant =
+    variant === 'danger' || variant === 'success'
+      ? (variant === 'success' ? 'primary' : 'secondary')
+      : variant;
 
-  const variants: Record<string, string> = {
-    primary:   'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white focus:ring-[var(--accent)] shadow-sm',
-    secondary: 'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border)] focus:ring-[var(--accent)]',
-    danger:    'bg-red-950/60 hover:bg-red-900/60 text-red-300 border border-red-900/60 focus:ring-red-700',
-    success:   'bg-emerald-950/50 hover:bg-emerald-900/50 text-emerald-300 border border-emerald-900/50 focus:ring-emerald-700',
-    ghost:     'bg-transparent hover:bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus:ring-[var(--accent)]',
-  };
+  const baseStyle: React.CSSProperties =
+    normalizedVariant === 'primary'
+      ? {
+          backgroundColor: 'var(--ink)',
+          color: 'var(--bg)',
+          border: '1px solid var(--ink)',
+        }
+      : normalizedVariant === 'secondary'
+      ? {
+          backgroundColor: 'transparent',
+          color: 'var(--ink)',
+          border: '1px solid var(--line-strong)',
+        }
+      : {
+          backgroundColor: 'transparent',
+          color: 'var(--muted)',
+          border: '1px solid transparent',
+        };
 
-  const sizes: Record<string, string> = {
-    sm: 'px-3 py-1.5 text-xs gap-1.5',
-    md: 'px-4 py-2 text-sm gap-2',
-    lg: 'px-6 py-3 text-base gap-2',
-  };
+  const minHeight = size === 'lg' ? 48 : 44;
+  const padding = size === 'sm' ? '0 12px' : '0 18px';
+  const fontSize = normalizedVariant === 'ghost' ? 14 : 15;
 
   return (
     <button
-      className={`${base} ${variants[variant]} ${sizes[size]} ${className} disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100`}
       disabled={disabled || loading}
+      className={`inline-flex items-center justify-center gap-2 font-semibold transition-opacity cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+        fullWidth ? 'w-full' : ''
+      } ${className}`}
+      style={{
+        minHeight,
+        padding,
+        fontSize,
+        borderRadius: 'var(--radius-btn)',
+        ...baseStyle,
+        ...style,
+      }}
       {...props}
     >
       {loading ? (
-        <>
-          <svg className="animate-spin h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
-          </svg>
-          <span>Processing...</span>
-        </>
-      ) : children}
+        <span
+          className="inline-block w-4 h-4 rounded-full border-2 animate-spin"
+          style={{
+            borderColor: 'currentColor',
+            borderTopColor: 'transparent',
+          }}
+        />
+      ) : null}
+      {children}
     </button>
   );
 };

@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
-import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
 import { personalApi } from '../../utils/personalApi';
 import type { PersonalCycle } from '../../types/personal';
+import { Sheet } from '../ui/Sheet';
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
 
 interface Props {
   cycle: PersonalCycle;
@@ -47,62 +47,56 @@ export const TopUpModal: React.FC<Props> = ({ cycle, mode, onClose, onUpdated })
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4" onClick={onClose}>
-      <div
-        className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4"
-        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
-            {mode === 'topup' ? 'Add extra income' : 'Edit total money'}
-          </h3>
-          <button type="button" onClick={onClose} style={{ color: 'var(--text-muted)' }}>
-            <X size={18} />
-          </button>
-        </div>
+    <Sheet
+      open
+      onClose={onClose}
+      title={mode === 'topup' ? 'Add extra income' : 'Edit total money'}
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Input
+          label={mode === 'topup' ? 'Extra amount (₹)' : 'New total amount (₹)'}
+          type="number"
+          step="0.01"
+          min="0.01"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          autoFocus
+          required
+        />
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        {mode === 'topup' ? (
           <Input
-            label={mode === 'topup' ? 'Extra amount (₹)' : 'New total amount (₹)'}
-            type="number"
-            step="0.01"
-            min="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            autoFocus
-            required
+            label="Source / note (optional)"
+            placeholder="Bonus, freelance"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
           />
-
-          {mode === 'topup' ? (
-            <Input
-              label="Source / note (optional)"
-              placeholder="e.g., Bonus, freelance"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
+        ) : (
+          <label
+            className="flex items-center gap-2.5 text-[14px] cursor-pointer"
+            style={{ color: 'var(--ink)' }}
+          >
+            <input
+              type="checkbox"
+              checked={rescale}
+              onChange={(e) => setRescale(e.target.checked)}
+              className="w-4 h-4 cursor-pointer"
+              style={{ accentColor: 'var(--ink)' }}
             />
-          ) : (
-            <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
-              <input
-                type="checkbox"
-                checked={rescale}
-                onChange={(e) => setRescale(e.target.checked)}
-              />
-              Rescale percentage-based sections from my saved template
-            </label>
-          )}
+            Rescale percentage-based sections from saved template
+          </label>
+        )}
 
-          {error && (
-            <p className="text-xs" style={{ color: 'var(--color-danger)' }}>
-              {error}
-            </p>
-          )}
+        {error && (
+          <p className="text-[13px]" style={{ color: 'var(--ink)' }}>
+            {error}
+          </p>
+        )}
 
-          <Button type="submit" size="lg" className="w-full" loading={loading}>
-            {mode === 'topup' ? 'Add to Unallocated' : 'Update total'}
-          </Button>
-        </form>
-      </div>
-    </div>
+        <Button type="submit" size="lg" fullWidth loading={loading}>
+          {mode === 'topup' ? 'Add to unallocated' : 'Update total'}
+        </Button>
+      </form>
+    </Sheet>
   );
 };

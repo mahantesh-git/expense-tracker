@@ -1,134 +1,223 @@
-import { useState, useEffect } from 'react';
-import { useAuth } from '../context/AuthContext';
-import { Button } from '../components/ui/Button';
-import AnimatedNumber from '../components/ui/AnimatedNumber';
-import api from '../utils/api';
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { useAuth } from '../context/AuthContext';
+import api from '../utils/api';
+import { cleanItemName, fmtNotebookDate } from '../utils/formatters';
+import { Button } from '../components/ui/Button';
+import { Chip } from '../components/ui/Chip';
+import { Row } from '../components/ui/Row';
+import { Amount } from '../components/ui/Amount';
+import { HeroMetric } from '../components/ui/Notebook';
 
 const IPaidPage = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [expenses, setExpenses] = useState<any[]>([]);
+  const [totalPaid, setTotalPaid] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [seenIds, setSeenIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    api.get('/expenses').then(res => {
-      setExpenses(res.data.filter((e: any) => e.payer._id === user?._id));
-    });
-  }, []);
+  const fetchInitial = useCallback(async () => {
+    if (!user?._id) return;
+    setLoading(true);
+    try {
+      const [sumRes, pageRes] = await Promise.all([
+        api.get('/expenses/summary').catch(() => null),
+        api.get('/expenses?limit=25&scope=paid'),
+      ]);
+      const data = pageRes.data;
+      if (Array.isArray(data)) {
+        const mine = data.filter((e: any) => e.payer?._id === user._id);
+        setExpenses(mine);
+        setTotalPaid(mine.reduce((a, e) => a + (e.amount || 0), 0));
+        setTotalCount(mine.length);
+        setHasMore(false);
+      } else {
+        setExpenses(data.items || []);
+        setHasMore(Boolean(data.hasMore));
+        setNextCursor(data.nextCursor || null);
+        setSeenIds(data.seenIds || []);
+        const totals = sumRes?.data?.totals;
+        setTotalPaid(totals?.paidUpfront ?? (data.items || []).reduce((a: number, e: any) => a + (e.amount || 0), 0));
+        setTotalCount(totals?.paidCount ?? (data.items || []).length);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [user?._id]);
 
-  const toggle = (id: string) => setExpanded(prev => ({ ...prev, [id]: !prev[id] }));
-  const total = expenses.reduce((acc, e) => acc + e.amount, 0);
+  useEffect(() => {
+    fetchInitial();
+  }, [fetchInitial]);
+
+  const loadMore = async () => {
+    if (loadingMore || !hasMore || !nextCursor) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ limit: '25', scope: 'paid', before: nextCursor });
+      if (seenIds.length > 0) params.set('seenIds', seenIds.join(','));
+      const res = await api.get(`/expenses?${params.toString()}`);
+      setExpenses((prev) => [...prev, ...(res.data.items || [])]);
+      setHasMore(Boolean(res.data.hasMore));
+      setNextCursor(res.data.nextCursor || null);
+      setSeenIds(res.data.seenIds || []);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const exportToPDF = () => {
     const doc = new jsPDF('landscape');
-    doc.text("I Paid - Expense Report", 14, 15);
-    
-    const tableData = expenses.map(exp => {
+    doc.text('You Paid - Expense Report', 14, 15);
+    const tableData = expenses.map((exp) => {
       const otherSplits = exp.splits?.filter((s: any) => s.user?._id !== user?._id) || [];
-      const totalOwedToYou = otherSplits.reduce((a: number, s: any) => a + s.amountOwed, 0);
-      const splitDetails = otherSplits.map((s: any) => `${s.user?.username}: Rs. ${s.amountOwed.toFixed(2)}`).join(', ');
-
+      const owed = otherSplits.reduce((a: number, s: any) => a + s.amountOwed, 0);
+      const splitDetails = otherSplits
+        .map((s: any) => `${s.user?.username}: Rs. ${s.amountOwed.toFixed(2)}`)
+        .join(', ');
       return [
-        new Date(exp.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-        exp.description,
+        fmtNotebookDate(exp.date),
+        cleanItemName(exp.description),
         `Rs. ${exp.amount.toFixed(2)}`,
-        `Rs. ${totalOwedToYou.toFixed(2)}`,
-        splitDetails || 'No splits'
+        `Rs. ${owed.toFixed(2)}`,
+        splitDetails || 'No splits',
       ];
     });
-
     autoTable(doc, {
       head: [['Date', 'Description', 'Total Amount', 'Owed To You', 'Split Details']],
       body: tableData,
       startY: 20,
-      styles: { fontSize: 8 },
-      headStyles: { fillColor: [40, 40, 40] }
+      styles: { fontSize: 9 },
+      headStyles: { fillColor: [27, 26, 23] },
     });
-
-    doc.save(`i-paid-report-${new Date().toISOString().split('T')[0]}.pdf`);
+    doc.save(`you-paid-report-${new Date().toISOString().split('T')[0]}.pdf`);
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-5 w-full page-enter">
-      <div className="flex items-start justify-between gap-4 mb-2">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>I Paid</h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>{expenses.length} bills paid upfront</p>
-        </div>
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="text-right">
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Total</p>
-            <p className="text-lg font-bold" style={{ color: 'var(--color-success)' }}>
-              <AnimatedNumber value={total} prefix="₹" />
-            </p>
-          </div>
-          <Button onClick={exportToPDF} variant="secondary" size="sm" className="hidden sm:inline-flex">Export PDF</Button>
-        </div>
+    <div className="nb-page space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-[24px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
+          Activity
+        </h1>
+        <Button variant="secondary" size="sm" onClick={exportToPDF}>
+          Export PDF
+        </Button>
       </div>
 
-      <div className="space-y-2">
-        {expenses.length === 0 ? (
-          <p className="text-sm py-4" style={{ color: 'var(--text-muted)' }}>No payments recorded yet.</p>
-        ) : expenses.map(exp => {
-          const isOpen = expanded[exp._id];
-          const otherSplits = exp.splits?.filter((s: any) => s.user?._id !== user?._id) || [];
-          const totalOwedToYou = otherSplits.reduce((a: number, s: any) => a + s.amountOwed, 0);
-          const hasSplits = otherSplits.length > 0;
+      <div className="flex flex-wrap gap-2">
+        <Chip label="You paid" selected onClick={() => {}} />
+        <Chip label="Charged" selected={false} onClick={() => navigate('/client/charged')} />
+        <Chip label="Ledger" selected={false} onClick={() => navigate('/client/ledger')} />
+      </div>
 
-          return (
-            <div key={exp._id} className="rounded-lg overflow-hidden" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)' }}>
-              <button
-                className="w-full flex items-center justify-between px-4 py-3 text-left transition-colors"
-                style={{ background: 'transparent' }}
-                onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-raised)')}
-                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-                onClick={() => toggle(exp._id)}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className={`text-xs transition-transform duration-200 ${isOpen ? 'rotate-90' : ''}`} style={{ color: 'var(--text-muted)', display: 'inline-block' }}>▶</span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>{exp.description}</p>
-                    <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      {new Date(exp.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                      {hasSplits && <span className="ml-2" style={{ color: 'var(--text-muted)' }}>· {otherSplits.length} {otherSplits.length === 1 ? 'person' : 'people'} owe you</span>}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3 ml-4 shrink-0">
-                  {hasSplits && (
-                    <span className="text-xs hidden sm:block" style={{ color: 'var(--color-success)' }}>+₹{totalOwedToYou.toFixed(2)} owed</span>
-                  )}
-                  <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>₹{exp.amount.toFixed(2)}</span>
-                </div>
-              </button>
+      {loading ? (
+        <p className="text-[14px] py-8" style={{ color: 'var(--muted)' }}>
+          Loading…
+        </p>
+      ) : (
+        <>
+          <HeroMetric
+            label="You paid upfront"
+            amount={totalPaid}
+            subtitle={`${totalCount} ${totalCount === 1 ? 'expense' : 'expenses'}`}
+          />
 
-              {isOpen && (
-                <div className="accordion-open px-4 py-3" style={{ borderTop: '1px solid var(--border)', background: 'var(--bg-raised)' }}>
-                  {hasSplits ? (
-                    <div className="space-y-2">
-                      <p className="text-[10px] uppercase tracking-widest mb-2" style={{ color: 'var(--text-muted)' }}>Who owes you</p>
-                      {otherSplits.map((s: any, i: number) => (
-                        <div key={i} className="flex justify-between items-center">
-                          <div className="flex items-center gap-2">
-                            <div className="w-5 h-5 rounded flex items-center justify-center text-[9px] font-bold" style={{ background: 'var(--bg-hover)', color: 'var(--text-secondary)' }}>
-                              {s.user?.username?.charAt(0).toUpperCase()}
-                            </div>
-                            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>{s.user?.username}</span>
-                          </div>
-                          <span className="text-xs font-medium" style={{ color: 'var(--color-success)' }}>₹{s.amountOwed.toFixed(2)}</span>
+          {expenses.length === 0 ? (
+            <p className="text-[14px] py-4" style={{ color: 'var(--muted)' }}>
+              No payments recorded yet.
+            </p>
+          ) : (
+            <div>
+              <div className="nb-divider" />
+              {expenses.map((exp, i) => {
+                const isOpen = !!expanded[exp._id];
+                const otherSplits =
+                  exp.splits?.filter((s: any) => s.user?._id !== user?._id) || [];
+                const owedToMe = otherSplits.reduce(
+                  (a: number, s: any) => a + (s.amountOwed || 0),
+                  0
+                );
+
+                return (
+                  <div key={exp._id}>
+                    <Row
+                      showDivider={!isOpen && i < expenses.length - 1}
+                      title={cleanItemName(exp.description)}
+                      subtitle={`${fmtNotebookDate(exp.date)}${
+                        otherSplits.length > 0 ? ` · ${otherSplits.length} owe you` : ''
+                      }`}
+                      trailing={
+                        <div className="flex flex-col items-end">
+                          <Amount amount={exp.amount} />
+                          {owedToMe > 0.01 && (
+                            <Amount
+                              amount={owedToMe}
+                              signed
+                              tone="positive"
+                              className="text-[12px] font-medium"
+                            />
+                          )}
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Personal expense — no split</p>
-                  )}
+                      }
+                      onClick={() =>
+                        setExpanded((prev) => ({ ...prev, [exp._id]: !prev[exp._id] }))
+                      }
+                    />
+                    {isOpen && (
+                      <div
+                        className="pl-4 pb-3 space-y-1.5"
+                        style={{
+                          borderBottom:
+                            i < expenses.length - 1 ? '1px solid var(--line)' : 'none',
+                        }}
+                      >
+                        {otherSplits.length === 0 ? (
+                          <p className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                            No split participants
+                          </p>
+                        ) : (
+                          otherSplits.map((s: any, idx: number) => (
+                            <div key={idx} className="flex items-center justify-between py-0.5">
+                              <span className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                                {s.user?.username || 'Unknown'}
+                              </span>
+                              <Amount
+                                amount={s.amountOwed}
+                                tone="positive"
+                                className="text-[13px] font-medium"
+                              />
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {hasMore && (
+                <div className="pt-4">
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    loading={loadingMore}
+                    onClick={loadMore}
+                  >
+                    Load more
+                  </Button>
                 </div>
               )}
             </div>
-          );
-        })}
-      </div>
+          )}
+        </>
+      )}
     </div>
   );
 };

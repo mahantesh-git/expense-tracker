@@ -1,16 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Trash2 } from 'lucide-react';
-import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { SectionColorPicker } from '../../components/personal/SectionColorPicker';
+import { X } from 'lucide-react';
 import { personalApi } from '../../utils/personalApi';
-import { SECTION_COLORS, type SectionDraft } from '../../types/personal';
+import { fmtInr } from '../../utils/formatters';
+import type { SectionDraft } from '../../types/personal';
+import { Button } from '../../components/ui/Button';
+import { Chip } from '../../components/ui/Chip';
+import { SectionHeader } from '../../components/ui/Notebook';
 
 const DEFAULT_SECTIONS: SectionDraft[] = [
-  { name: 'Rent', color: SECTION_COLORS[0], mode: 'amount', value: 0 },
-  { name: 'Food', color: SECTION_COLORS[1], mode: 'amount', value: 0 },
-  { name: 'Savings', color: SECTION_COLORS[2], mode: 'percent', value: 20 },
+  { name: 'Rent', color: '#1B1A17', mode: 'amount', value: 0 },
+  { name: 'Food', color: '#1B1A17', mode: 'amount', value: 0 },
+  { name: 'Savings', color: '#1B1A17', mode: 'percent', value: 20 },
 ];
 
 const Setup: React.FC = () => {
@@ -46,8 +47,7 @@ const Setup: React.FC = () => {
   const canSave = total > 0 && !isOver && sections.every((s) => s.name.trim().length > 0);
 
   const addSection = () => {
-    const nextColor = SECTION_COLORS[sections.length % SECTION_COLORS.length];
-    setSections((prev) => [...prev, { name: '', color: nextColor, mode: 'amount', value: 0 }]);
+    setSections((prev) => [...prev, { name: '', color: '#1B1A17', mode: 'amount', value: 0 }]);
   };
 
   const updateSection = (idx: number, patch: Partial<SectionDraft>) => {
@@ -78,26 +78,24 @@ const Setup: React.FC = () => {
   };
 
   return (
-    <div className="p-4 md:p-6 w-full pb-32 page-enter">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-          Set up your month
-        </h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
-          Enter your total money and split it into sections you name yourself.
-        </p>
-      </div>
+    <div className="nb-page pb-28">
+      <h1 className="text-[24px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
+        Set up your month
+      </h1>
+      <p className="text-[14px] mt-1 mb-6" style={{ color: 'var(--muted)' }}>
+        Enter your monthly total and split it into sections you name yourself.
+      </p>
 
-      <form onSubmit={handleSave} className="space-y-6">
-        <Card accent>
-          <label className="block text-xs font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
+      <form onSubmit={handleSave} className="space-y-8">
+        <div>
+          <p className="text-[13px] mb-1" style={{ color: 'var(--muted)' }}>
             Total money this month
-          </label>
-          <div className="relative">
-            <span
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xl font-semibold"
-              style={{ color: 'var(--text-muted)' }}
-            >
+          </p>
+          <div
+            className="flex items-baseline gap-2 py-2"
+            style={{ borderBottom: '1px solid var(--line-strong)' }}
+          >
+            <span className="text-[28px] font-medium" style={{ color: 'var(--muted)' }}>
               ₹
             </span>
             <input
@@ -107,125 +105,127 @@ const Setup: React.FC = () => {
               placeholder="0.00"
               value={totalStr}
               onChange={(e) => setTotalStr(e.target.value)}
-              className="input-field pl-9 text-2xl font-bold"
               autoFocus
               required
+              className="w-full bg-transparent border-0 outline-none tabular font-semibold"
+              style={{
+                fontSize: 36,
+                letterSpacing: '-0.03em',
+                color: 'var(--ink)',
+              }}
             />
           </div>
-        </Card>
+        </div>
 
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-              Sections
-            </h2>
-            <Button type="button" variant="secondary" size="sm" onClick={addSection}>
-              <Plus size={14} /> Add section
-            </Button>
-          </div>
+        <div>
+          <SectionHeader
+            title={`Sections (${sections.length})`}
+            actionLabel="+ Add section"
+            onAction={addSection}
+          />
+          <div className="nb-divider mt-1" />
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 md:gap-4">
           {sections.map((sec, idx) => {
             const rupeeAmt = computedAllocated(sec);
             return (
-              <Card key={idx} className="space-y-3">
+              <div
+                key={idx}
+                className="py-4 space-y-3"
+                style={{ borderBottom: '1px solid var(--line)' }}
+              >
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
-                    placeholder="Section name (e.g., Rent, Home, Gym)"
+                    placeholder="Section name (e.g., Rent, Food, Gym)"
                     value={sec.name}
                     onChange={(e) => updateSection(idx, { name: e.target.value })}
-                    className="input-field flex-1"
+                    className="nb-input flex-1"
                     required
                   />
                   {sections.length > 1 && (
                     <button
                       type="button"
                       onClick={() => removeSection(idx)}
-                      className="p-2 rounded-lg transition-colors"
-                      style={{ color: 'var(--text-muted)' }}
-                      title="Remove section"
+                      aria-label="Remove section"
+                      className="inline-flex items-center justify-center bg-transparent border-0 cursor-pointer"
+                      style={{ minWidth: 44, minHeight: 44, color: 'var(--muted)' }}
                     >
-                      <Trash2 size={16} />
+                      <X size={18} />
                     </button>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="tab-pill">
-                    {(['amount', 'percent'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => updateSection(idx, { mode: m })}
-                        className={`tab-pill-item ${sec.mode === m ? 'active' : ''}`}
-                      >
-                        {m === 'amount' ? '₹' : '%'}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="relative flex-1 min-w-[120px]">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder={sec.mode === 'percent' ? '0 %' : '0.00'}
-                      value={sec.value || ''}
-                      onChange={(e) => updateSection(idx, { value: parseFloat(e.target.value) || 0 })}
-                      className="input-field"
-                    />
-                  </div>
-
+                <div className="flex flex-wrap items-center gap-2">
+                  <Chip
+                    label="₹"
+                    selected={sec.mode === 'amount'}
+                    onClick={() => updateSection(idx, { mode: 'amount' })}
+                  />
+                  <Chip
+                    label="%"
+                    selected={sec.mode === 'percent'}
+                    onClick={() => updateSection(idx, { mode: 'percent' })}
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder={sec.mode === 'percent' ? '0 %' : '0.00'}
+                    value={sec.value || ''}
+                    onChange={(e) =>
+                      updateSection(idx, { value: parseFloat(e.target.value) || 0 })
+                    }
+                    className="nb-input flex-1 min-w-[120px] tabular"
+                  />
                   {sec.mode === 'percent' && (
-                    <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                      = ₹{rupeeAmt.toFixed(2)}
+                    <span className="text-[13px] tabular" style={{ color: 'var(--muted)' }}>
+                      = {fmtInr(rupeeAmt)}
                     </span>
                   )}
                 </div>
-
-                <div className="pt-1">
-                  <SectionColorPicker
-                    value={sec.color}
-                    onChange={(color) => updateSection(idx, { color })}
-                  />
-                </div>
-              </Card>
+              </div>
             );
           })}
-          </div>
         </div>
 
-        <label className="flex items-center gap-2.5 text-sm cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+        <label
+          className="flex items-center gap-3 text-[14px] cursor-pointer"
+          style={{ color: 'var(--ink)' }}
+        >
           <input
             type="checkbox"
             checked={saveAsTemplate}
             onChange={(e) => setSaveAsTemplate(e.target.checked)}
+            className="w-4 h-4 cursor-pointer"
+            style={{ accentColor: 'var(--ink)' }}
           />
           Save as my default for next month
         </label>
 
         {error && (
-          <p className="text-xs" style={{ color: 'var(--color-danger)' }}>
+          <p className="text-[13px]" style={{ color: 'var(--ink)' }}>
             {error}
           </p>
         )}
 
-        {/* Sticky footer */}
+        {/* Sticky bottom footer */}
         <div
-          className="fixed bottom-16 md:bottom-0 left-0 right-0 z-30 p-4 border-t"
-          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+          className="fixed bottom-0 inset-x-0 z-30"
+          style={{
+            backgroundColor: 'var(--bg)',
+            borderTop: '1px solid var(--line)',
+          }}
         >
-          <div className="w-full px-0 md:px-2 flex items-center justify-between gap-4">
+          <div
+            className="w-full flex items-center justify-between gap-4 py-3"
+            style={{ paddingLeft: 'var(--page-pad)', paddingRight: 'var(--page-pad)' }}
+          >
             <div>
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Unallocated
+              <p className="text-[12px]" style={{ color: 'var(--muted)' }}>
+                {isOver ? 'Overallocated' : 'Unallocated'}
               </p>
-              <p
-                className="text-lg font-bold"
-                style={{ color: isOver ? 'var(--color-danger)' : 'var(--color-success)' }}
-              >
-                ₹{unallocated.toFixed(2)}
+              <p className="text-[18px] font-semibold tabular" style={{ color: 'var(--ink)' }}>
+                {fmtInr(unallocated)}
               </p>
             </div>
             <Button type="submit" size="lg" loading={loading} disabled={!canSave || loading}>

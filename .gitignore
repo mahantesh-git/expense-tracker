@@ -65,3 +65,6 @@ backend/utils/migrateDB.js
 planners/
 features plans/
 docs/plans/
+
+# Flutter/Dart app
+expense.dart.app/
