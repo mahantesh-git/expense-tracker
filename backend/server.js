@@ -65,6 +65,8 @@ const apiLimiter = rateLimit({
 });
 app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth/change-password', loginLimiter);
+app.use('/api/auth/forgot-password', loginLimiter);
+app.use('/api/auth/reset-password', loginLimiter);
 app.use('/api/auth', authLimiter);
 app.use('/api', apiLimiter);
 

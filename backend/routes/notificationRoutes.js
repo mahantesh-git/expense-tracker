@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
+const User = require('../models/User');
 const { protect } = require('../middleware/auth');
 
 // ─────────────────────────────────────────────
@@ -84,6 +85,69 @@ router.put('/:id/read', protect, async (req, res) => {
   } catch (error) {
     console.error('Read notification error:', error.message);
     res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// @route   POST /api/notifications/device-token
+// @desc    Register an FCM device token for push notifications
+// @access  Private
+// ─────────────────────────────────────────────
+router.post('/device-token', protect, async (req, res) => {
+  try {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!token || token.length > 512) {
+      return res.status(400).json({ message: 'Valid device token is required' });
+    }
+
+    await User.updateOne(
+      { _id: req.user._id },
+      {
+        $push: {
+          fcmTokens: {
+            $each: [token],
+            $slice: -10,
+          },
+        },
+      }
+    );
+    // Avoid duplicates when same token is re-registered
+    await User.updateOne(
+      { _id: req.user._id },
+      { $pull: { fcmTokens: token } }
+    );
+    await User.updateOne(
+      { _id: req.user._id },
+      { $push: { fcmTokens: { $each: [token], $slice: -10 } } }
+    );
+
+    return res.json({ registered: true });
+  } catch (error) {
+    console.error('Register device token error:', error.message);
+    return res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// @route   DELETE /api/notifications/device-token
+// @desc    Unregister an FCM device token (e.g. on logout)
+// @access  Private
+// ─────────────────────────────────────────────
+router.delete('/device-token', protect, async (req, res) => {
+  try {
+    const raw = req.body?.token ?? req.query?.token;
+    const token = typeof raw === 'string' ? raw.trim() : '';
+    if (!token) {
+      return res.status(400).json({ message: 'Device token is required' });
+    }
+    await User.updateOne(
+      { _id: req.user._id },
+      { $pull: { fcmTokens: token } }
+    );
+    return res.json({ removed: true });
+  } catch (error) {
+    console.error('Remove device token error:', error.message);
+    return res.status(500).json({ message: 'Server error' });
   }
 });
 

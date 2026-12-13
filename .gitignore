@@ -67,4 +67,10 @@ features plans/
 docs/plans/
 
 # Flutter/Dart app
+admin.desktop.app/
 expense.dart.app/
+admin.desktop.app/build/
+admin.desktop.app/.dart_tool/
+
+expense.dart.app/android/app/google-services.json
+

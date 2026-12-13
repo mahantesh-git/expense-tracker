@@ -177,4 +177,44 @@ const buildPasswordResetOtpEmail = ({ username, email, otp, expiresInMinutes = 1
   return { subject, message, html };
 };
 
-module.exports = { sendEmail, buildPasswordResetOtpEmail };
+const buildWelcomeInviteEmail = ({ username, email, otp, expiresInHours = 24 }) => {
+  const safeUser = escapeHtml(username || 'there');
+  const safeOtp = escapeHtml(otp);
+  const subject = `Welcome to Expense Tracker — your setup code is ${otp}`;
+  const message = [
+    `Hi @${username || 'there'},`,
+    '',
+    'Your Expense Tracker account has been created.',
+    `Username: ${username}`,
+    `One-time setup code: ${otp}`,
+    `Valid for: ${expiresInHours} hours`,
+    '',
+    'To set your password:',
+    '1. Open Expense Tracker and tap "Forgot password?" on the Sign in screen.',
+    `2. Enter your email (${email}), the code ${otp}, and choose your password.`,
+    '',
+    '— Expense Tracker',
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:24px;background-color:#F6F4EF;font-family:'DM Sans',-apple-system,BlinkMacSystemFont,sans-serif;color:#1B1A17;">
+  <div style="max-width:480px;margin:0 auto;padding:24px;border:1px solid #E4E0D6;border-radius:14px;background-color:#F6F4EF;">
+    <h2 style="margin:0 0 8px 0;font-size:22px;color:#1B1A17;">Welcome, ${safeUser}</h2>
+    <p style="margin:0 0 16px 0;font-size:14px;color:#6B665C;line-height:1.6;">
+      Your Expense Tracker account is ready. Use this one-time setup code on the Sign in screen under <strong>Forgot password?</strong> to choose your password.
+    </p>
+    <div style="padding:16px;border:1px solid #CFCABD;border-radius:14px;text-align:center;font-size:28px;font-weight:600;letter-spacing:6px;color:#1B1A17;">
+      ${safeOtp}
+    </div>
+    <p style="margin:16px 0 0 0;font-size:12px;color:#6B665C;">
+      Username: <strong style="color:#1B1A17;">${safeUser}</strong> &middot; Expires in ${expiresInHours} hours
+    </p>
+  </div>
+</body>
+</html>`;
+
+  return { subject, message, html };
+};
+
+module.exports = { sendEmail, buildPasswordResetOtpEmail, buildWelcomeInviteEmail };

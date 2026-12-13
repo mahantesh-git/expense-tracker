@@ -9,6 +9,7 @@ const { protect, admin, invalidateUserCache, getJwtSecret } = require('../middle
 const emailUtils = require('../utils/sendEmail');
 
 const OTP_TTL_MS = 10 * 60 * 1000;
+const INVITE_OTP_TTL_MS = 24 * 60 * 60 * 1000;
 const OTP_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const SAFE_USER_PROJECTION = '-password -otp -otpExpiry -otpRequestedAt -otpAttempts';
@@ -106,18 +107,47 @@ router.post('/register', protect, admin, async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(randomSecret, salt);
 
+    const inviteOtp = String(crypto.randomInt(100000, 1000000));
+    const now = Date.now();
+
     const user = await User.create({
       email: cleanEmail,
       username: rawUsername,
       password: hashedPassword,
       role: 'client',
+      otp: hashOtp(inviteOtp),
+      otpExpiry: new Date(now + INVITE_OTP_TTL_MS),
+      otpRequestedAt: new Date(now),
+      otpAttempts: 0,
     });
+
+    let emailSent = false;
+    try {
+      const invite = emailUtils.buildWelcomeInviteEmail({
+        username: user.username,
+        email: user.email,
+        otp: inviteOtp,
+        expiresInHours: 24,
+      });
+      await emailUtils.sendEmail({
+        email: user.email,
+        subject: invite.subject,
+        message: invite.message,
+        html: invite.html,
+      });
+      emailSent = true;
+    } catch (mailErr) {
+      console.error('Failed to send client invite email:', mailErr.message);
+    }
 
     res.status(201).json({
       _id: user._id,
       username: user.username,
       role: user.role,
-      message: 'Client added. Use Reset password (OTP) so the user can set their password.',
+      emailSent,
+      message: emailSent
+        ? 'Client added. Setup instructions sent to their email.'
+        : 'Client added. Ask them to use Forgot password or send an OTP to set their password.',
     });
   } catch (error) {
     console.error('Register error:', error.message);
@@ -181,6 +211,129 @@ router.post('/reset-password-otp/:email', protect, admin, async (req, res) => {
     return res.json({ message: 'OTP sent successfully' });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   POST /api/auth/forgot-password
+// @desc    Self-serve password reset OTP request (Public, rate-limited, non-enumerating)
+router.post('/forgot-password', async (req, res) => {
+  const genericMessage = 'If an active account with that email exists, a verification code has been sent.';
+  try {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    if (!rawEmail || !EMAIL_REGEX.test(rawEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid email address' });
+    }
+
+    const user =
+      (await User.findOne({ email: rawEmail.toLowerCase() })) ||
+      (await User.findOne({ email: new RegExp(`^${escapeRegex(rawEmail)}$`, 'i') }));
+
+    if (!user || !user.email || user.isActive === false) {
+      return res.json({ message: genericMessage });
+    }
+
+    const now = Date.now();
+    const lastRequested = user.otpRequestedAt ? new Date(user.otpRequestedAt).getTime() : 0;
+    const expiryMs = user.otpExpiry ? new Date(user.otpExpiry).getTime() : 0;
+    if (lastRequested && expiryMs > now && now - lastRequested < OTP_COOLDOWN_MS) {
+      return res.status(429).json({ message: 'Please wait a minute before requesting another code.' });
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    user.otp = hashOtp(otp);
+    user.otpExpiry = new Date(now + OTP_TTL_MS);
+    user.otpRequestedAt = new Date(now);
+    user.otpAttempts = 0;
+    await user.save();
+
+    const { subject, message, html } = emailUtils.buildPasswordResetOtpEmail({
+      username: user.username,
+      email: user.email,
+      otp,
+      expiresInMinutes: OTP_TTL_MS / 60000,
+    });
+
+    try {
+      await emailUtils.sendEmail({
+        email: user.email,
+        subject,
+        message,
+        html,
+      });
+    } catch (mailError) {
+      console.error('Failed to send forgot-password OTP:', mailError.message);
+      clearOtpFields(user);
+      await user.save().catch(() => {});
+      return res.status(502).json({ message: 'Failed to send verification email. Please try again.' });
+    }
+
+    return res.json({ message: genericMessage });
+  } catch (error) {
+    console.error('Forgot password error:', error.message);
+    return res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   POST /api/auth/reset-password
+// @desc    Self-serve password reset using email + OTP (Public, rate-limited)
+router.post('/reset-password', async (req, res) => {
+  try {
+    const { email, otp, newPassword } = req.body || {};
+    const rawEmail = typeof email === 'string' ? email.trim() : '';
+
+    if (!rawEmail || !EMAIL_REGEX.test(rawEmail)) {
+      return res.status(400).json({ message: 'Valid email is required' });
+    }
+    if (otp === undefined || otp === null || String(otp).trim() === '') {
+      return res.status(400).json({ message: 'Verification code is required' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+
+    const user =
+      (await User.findOne({ email: rawEmail.toLowerCase() })) ||
+      (await User.findOne({ email: new RegExp(`^${escapeRegex(rawEmail)}$`, 'i') }));
+
+    if (!user || user.isActive === false) {
+      return res.status(400).json({ message: 'Invalid or expired verification code' });
+    }
+    if (!user.otp || !user.otpExpiry) {
+      return res.status(400).json({ message: 'No active code. Please request a new one.' });
+    }
+    if (new Date(user.otpExpiry).getTime() < Date.now()) {
+      clearOtpFields(user);
+      await user.save();
+      return res.status(400).json({ message: 'Verification code expired' });
+    }
+    if ((user.otpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
+      clearOtpFields(user);
+      await user.save();
+      return res.status(429).json({ message: 'Too many invalid attempts. Request a new code.' });
+    }
+
+    if (!verifyOtpHash(String(otp).trim(), user.otp)) {
+      user.otpAttempts = (user.otpAttempts || 0) + 1;
+      if (user.otpAttempts >= MAX_OTP_ATTEMPTS) {
+        clearOtpFields(user);
+        await user.save();
+        return res.status(429).json({ message: 'Too many invalid attempts. Request a new code.' });
+      }
+      await user.save();
+      return res.status(400).json({ message: 'Invalid verification code' });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    user.password = await bcrypt.hash(newPassword, salt);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    clearOtpFields(user);
+    await user.save();
+    invalidateUserCache(user._id);
+
+    return res.json({ message: 'Password updated. You can now sign in.' });
+  } catch (error) {
+    console.error('Self-serve reset-password error:', error.message);
+    return res.status(500).json({ message: 'Server error' });
   }
 });
 

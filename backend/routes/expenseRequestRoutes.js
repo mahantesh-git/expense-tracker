@@ -5,6 +5,7 @@ const Expense = require('../models/Expense');
 const { protect, admin } = require('../middleware/auth');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
+const { sendPushToUser } = require('../services/pushService');
 const mongoose = require('mongoose');
 
 // ─────────────────────────────────────────────
@@ -103,6 +104,15 @@ router.post('/', protect, async (req, res) => {
 
     await session.commitTransaction();
     session.endSession();
+
+    if (adminUser) {
+      sendPushToUser({
+        userId: adminUser._id,
+        title: 'New Expense Request',
+        body: `${req.user.username} submitted ₹${parsedAmount.toFixed(2)} (${cleanDescription}).`,
+        data: { type: 'request_submitted', requestId: request._id },
+      }).catch(() => {});
+    }
 
     const populated = await ExpenseRequest.findById(request._id)
       .populate('requestedBy', 'username')
@@ -212,6 +222,13 @@ router.put('/:id/approve', protect, admin, async (req, res) => {
     await session.commitTransaction();
     session.endSession();
 
+    sendPushToUser({
+      userId: expRequest.requestedBy,
+      title: 'Expense Request Approved',
+      body: `Your request for ₹${expRequest.amount.toFixed(2)} (${expRequest.description}) was approved.`,
+      data: { type: 'request_approved', requestId: expRequest._id },
+    }).catch(() => {});
+
     const populated = await ExpenseRequest.findById(expRequest._id)
       .populate('requestedBy', 'username')
       .populate('payer', 'username')
@@ -264,6 +281,13 @@ router.put('/:id/reject', protect, admin, async (req, res) => {
 
     await session.commitTransaction();
     session.endSession();
+
+    sendPushToUser({
+      userId: expRequest.requestedBy,
+      title: 'Expense Request Rejected',
+      body: `Your request for ₹${expRequest.amount.toFixed(2)} (${expRequest.description}) was rejected.`,
+      data: { type: 'request_rejected', requestId: expRequest._id },
+    }).catch(() => {});
 
     const populated = await ExpenseRequest.findById(expRequest._id)
       .populate('requestedBy', 'username')
