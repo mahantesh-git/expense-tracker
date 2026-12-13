@@ -22,13 +22,46 @@ router.post('/', protect, admin, async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
   try {
-    const { description, amount, splits, payer } = req.body;
+    const { description, amount, splits, payer } = req.body || {};
+    const parsedAmount = Number(amount);
+
+    if (typeof description !== 'string' || !description.trim()) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(400).json({ message: 'Valid description is required' });
+    }
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(400).json({ message: 'Amount must be greater than zero' });
+    }
+    if (!mongoose.isValidObjectId(payer)) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(400).json({ message: 'Valid payer ID is required' });
+    }
+    if (!Array.isArray(splits) || splits.length === 0) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(400).json({ message: 'At least one split participant is required' });
+    }
+
+    const sanitizedSplits = [];
+    for (const s of splits) {
+      const owed = Number(s?.amountOwed);
+      if (!s || !mongoose.isValidObjectId(s.user) || !Number.isFinite(owed) || owed < 0.01) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(400).json({ message: 'Each split must have a valid user and positive amount' });
+      }
+      sanitizedSplits.push({ user: s.user, amountOwed: round2(owed) });
+    }
 
     const expenseArray = await Expense.create([{
-      description,
-      amount,
+      description: description.trim(),
+      amount: round2(parsedAmount),
       payer,
-      splits
+      splits: sanitizedSplits,
     }], { session });
 
     const expense = expenseArray[0];
@@ -40,7 +73,8 @@ router.post('/', protect, admin, async (req, res) => {
   } catch (error) {
     await session.abortTransaction();
     session.endSession();
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Create expense error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 
@@ -346,14 +380,58 @@ router.put('/:id', protect, admin, async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
   try {
-    const { description, amount, splits, payer } = req.body;
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(400).json({ message: 'Invalid expense ID' });
+    }
+    const { description, amount, splits, payer } = req.body || {};
     const expense = await Expense.findById(req.params.id).session(session);
 
     if (expense) {
-      expense.description = description || expense.description;
-      expense.amount = amount || expense.amount;
-      expense.splits = splits || expense.splits;
-      expense.payer = payer || expense.payer;
+      if (description !== undefined) {
+        if (typeof description !== 'string' || !description.trim()) {
+          await session.abortTransaction();
+          session.endSession();
+          return res.status(400).json({ message: 'Valid description is required' });
+        }
+        expense.description = description.trim();
+      }
+      if (amount !== undefined) {
+        const parsedAmount = Number(amount);
+        if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+          await session.abortTransaction();
+          session.endSession();
+          return res.status(400).json({ message: 'Amount must be greater than zero' });
+        }
+        expense.amount = round2(parsedAmount);
+      }
+      if (payer !== undefined) {
+        if (!mongoose.isValidObjectId(payer)) {
+          await session.abortTransaction();
+          session.endSession();
+          return res.status(400).json({ message: 'Valid payer ID is required' });
+        }
+        expense.payer = payer;
+      }
+      if (splits !== undefined) {
+        if (!Array.isArray(splits) || splits.length === 0) {
+          await session.abortTransaction();
+          session.endSession();
+          return res.status(400).json({ message: 'Splits must be a non-empty array' });
+        }
+        const sanitizedSplits = [];
+        for (const s of splits) {
+          const owed = Number(s?.amountOwed);
+          if (!s || !mongoose.isValidObjectId(s.user) || !Number.isFinite(owed) || owed < 0.01) {
+            await session.abortTransaction();
+            session.endSession();
+            return res.status(400).json({ message: 'Each split must have a valid user and positive amount' });
+          }
+          sanitizedSplits.push({ user: s.user, amountOwed: round2(owed) });
+        }
+        expense.splits = sanitizedSplits;
+      }
 
       const updatedExpense = await expense.save({ session });
 
@@ -369,6 +447,7 @@ router.put('/:id', protect, admin, async (req, res) => {
   } catch (error) {
     await session.abortTransaction();
     session.endSession();
+    console.error('Update expense error:', error.message);
     res.status(500).json({ message: 'Server error' });
   }
 });

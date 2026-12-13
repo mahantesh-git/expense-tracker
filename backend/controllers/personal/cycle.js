@@ -267,8 +267,9 @@ exports.addSection = async (req, res) => {
     const cycle = await Cycle.findOne({ _id: req.params.id, user: userId });
     if (!cycle) return res.status(404).json({ message: 'Cycle not found' });
 
+    const { name, color, mode, value, allocated } = req.body || {};
     const [newSection] = resolveSectionAmounts(cycle.totalAmount, [
-      { ...req.body, order: cycle.sections.length },
+      { name, color, mode, value, allocated, order: cycle.sections.length },
     ]);
 
     cycle.sections.push(newSection);

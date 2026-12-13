@@ -17,35 +17,73 @@ router.post('/', protect, async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
   try {
-    const { description, amount, splitType, splits } = req.body;
+    const { description, amount, splitType, splits } = req.body || {};
+    const parsedAmount = Number(amount);
 
-    if (!description || !amount || !splitType || !splits || splits.length === 0) {
+    if (
+      typeof description !== 'string' ||
+      !description.trim() ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0 ||
+      !['equal', 'custom'].includes(splitType) ||
+      !Array.isArray(splits) ||
+      splits.length === 0
+    ) {
       await session.abortTransaction();
       session.endSession();
-      return res.status(400).json({ message: 'All fields are required' });
+      return res.status(400).json({ message: 'Valid description, amount, split type, and participants are required' });
     }
 
-    const splitTotal = splits.reduce((acc, s) => acc + s.amountOwed, 0);
-    if (splitTotal > Number(amount) + 0.01) {
+    const sanitizedSplits = [];
+    const seenSplitUsers = new Set();
+    let splitTotal = 0;
+
+    for (const s of splits) {
+      const owed = Math.round((Number(s?.amountOwed) + Number.EPSILON) * 100) / 100;
+      const uid = s?.user ? String(s.user) : '';
+      if (!mongoose.isValidObjectId(uid) || !Number.isFinite(owed) || owed < 0.01) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(400).json({ message: 'Each participant must be a valid user owing at least ₹0.01' });
+      }
+      if (seenSplitUsers.has(uid)) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(400).json({ message: 'Duplicate participant in splits' });
+      }
+      seenSplitUsers.add(uid);
+      splitTotal += owed;
+      sanitizedSplits.push({ user: uid, amountOwed: owed });
+    }
+
+    if (splitTotal > parsedAmount + 0.01) {
       await session.abortTransaction();
       session.endSession();
       return res.status(400).json({
-        message: `Others' shares (₹${splitTotal.toFixed(2)}) cannot exceed the total (₹${Number(amount).toFixed(2)})`
+        message: `Others' shares (₹${splitTotal.toFixed(2)}) cannot exceed the total (₹${parsedAmount.toFixed(2)})`
       });
     }
-    if (splitTotal < 0.01) {
+
+    const validClientCount = await User.countDocuments({
+      _id: { $in: Array.from(seenSplitUsers) },
+      role: 'client',
+      isActive: { $ne: false },
+    }).session(session);
+
+    if (validClientCount !== seenSplitUsers.size) {
       await session.abortTransaction();
       session.endSession();
-      return res.status(400).json({ message: 'Each participant must owe at least ₹0.01' });
+      return res.status(400).json({ message: 'All split participants must be active client accounts' });
     }
 
+    const cleanDescription = description.trim();
     const requestArray = await ExpenseRequest.create([{
-      description,
-      amount: Number(amount),
+      description: cleanDescription,
+      amount: Math.round((parsedAmount + Number.EPSILON) * 100) / 100,
       requestedBy: req.user._id,
       payer: req.user._id,
       splitType,
-      splits,
+      splits: sanitizedSplits,
       status: 'pending'
     }], { session });
 
@@ -58,7 +96,7 @@ router.post('/', protect, async (req, res) => {
         recipient: adminUser._id,
         type: 'request_submitted',
         title: 'New Expense Request',
-        message: `${req.user.username} submitted a new request for ₹${Number(amount).toFixed(2)} (${description}).`,
+        message: `${req.user.username} submitted a new request for ₹${parsedAmount.toFixed(2)} (${cleanDescription}).`,
         relatedRequestId: request._id
       }], { session });
     }
@@ -76,7 +114,8 @@ router.post('/', protect, async (req, res) => {
   } catch (error) {
     await session.abortTransaction();
     session.endSession();
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Create expense request error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 
@@ -181,10 +220,10 @@ router.put('/:id/approve', protect, admin, async (req, res) => {
 
     res.json({ request: populated, expense });
   } catch (error) {
-    console.error('Approve error:', error);
+    console.error('Approve error:', error.message);
     await session.abortTransaction();
     session.endSession();
-    res.status(500).json({ message: 'Server error', error: error.message });
+    res.status(500).json({ message: 'Server error' });
   }
 });
 
@@ -236,7 +275,8 @@ router.put('/:id/reject', protect, admin, async (req, res) => {
   } catch (error) {
     await session.abortTransaction();
     session.endSession();
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Reject error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 
@@ -267,7 +307,8 @@ router.delete('/:id', protect, async (req, res) => {
     await ExpenseRequest.findByIdAndDelete(req.params.id);
     res.json({ message: 'Request cancelled successfully' });
   } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Delete request error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 

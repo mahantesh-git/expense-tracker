@@ -5,13 +5,14 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const User = require('../models/User');
-const { protect, admin, invalidateUserCache } = require('../middleware/auth');
+const { protect, admin, invalidateUserCache, getJwtSecret } = require('../middleware/auth');
 const emailUtils = require('../utils/sendEmail');
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const SAFE_USER_PROJECTION = '-password -otp -otpExpiry -otpRequestedAt -otpAttempts';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
 
@@ -32,8 +33,11 @@ const clearOtpFields = (user) => {
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET || 'secret', {
+const generateToken = (userOrId) => {
+  const isObj = userOrId && typeof userOrId === 'object' && userOrId._id;
+  const id = isObj ? userOrId._id : userOrId;
+  const tv = isObj ? (userOrId.tokenVersion ?? 0) : 0;
+  return jwt.sign({ id, tv }, getJwtSecret(), {
     expiresIn: '30d',
   });
 };
@@ -42,9 +46,13 @@ const generateToken = (id) => {
 // @desc    Auth user & get token
 router.post('/login', async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+      return res.status(400).json({ message: 'Username and password are required' });
+    }
+    const cleanUsername = username.trim();
     // .lean() — plain JS object, no hydration cost
-    const user = await User.findOne({ username }).lean();
+    const user = await User.findOne({ username: cleanUsername }).lean();
 
     if (!user) {
       return res.status(401).json({ message: 'Invalid username or password' });
@@ -60,11 +68,11 @@ router.post('/login', async (req, res) => {
       _id: user._id,
       username: user.username,
       role: user.role,
-      token: generateToken(user._id),
+      token: generateToken(user),
     });
   } catch (error) {
-    console.log(error)
-    res.status(500).json({ message: error });
+    console.error('Login error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 
@@ -73,25 +81,34 @@ router.post('/login', async (req, res) => {
 // No transaction needed — single document write is already atomic.
 router.post('/register', protect, admin, async (req, res) => {
   try {
-    const { email, username } = req.body;
-    const Username = username
-      ? username
-      : email.trim().split('@')[0].toLowerCase();
+    const { email, username } = req.body || {};
+    if (typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
+      return res.status(400).json({ message: 'Valid email is required' });
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    const rawUsername = typeof username === 'string' && username.trim()
+      ? username.trim()
+      : cleanEmail.split('@')[0].toLowerCase();
+    if (rawUsername.length > 40) {
+      return res.status(400).json({ message: 'Username must be 40 characters or fewer' });
+    }
 
     const userExists = await User.findOne({
-      $or: [{ username: Username }, { email }],
+      $or: [{ username: rawUsername }, { email: cleanEmail }],
     }).lean();
 
     if (userExists) {
       return res.status(400).json({ message: 'User already exists' });
     }
 
+    // Generate high-entropy random initial password so new accounts never use predictable username passwords.
+    const randomSecret = crypto.randomBytes(16).toString('base64url');
     const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(Username, salt);
+    const hashedPassword = await bcrypt.hash(randomSecret, salt);
 
     const user = await User.create({
-      email,
-      username: Username,
+      email: cleanEmail,
+      username: rawUsername,
       password: hashedPassword,
       role: 'client',
     });
@@ -100,8 +117,10 @@ router.post('/register', protect, admin, async (req, res) => {
       _id: user._id,
       username: user.username,
       role: user.role,
+      message: 'Client added. Use Reset password (OTP) so the user can set their password.',
     });
   } catch (error) {
+    console.error('Register error:', error.message);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -220,10 +239,11 @@ router.put('/reset-password/:userId', protect, admin, async (req, res) => {
 
     const salt = await bcrypt.genSalt(10);
     user.password = await bcrypt.hash(newPassword, salt);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     clearOtpFields(user);
     await user.save();
 
-    // Evict cache so the user's next request picks up the new state
+    // Evict cache so existing JWTs are invalidated immediately
     invalidateUserCache(user._id);
 
     return res.json({ message: 'Password reset successfully' });
@@ -249,7 +269,7 @@ router.get('/peers', protect, async (req, res) => {
   try {
     const users = await User
       .find({ role: 'client', isActive: { $ne: false } })
-      .select(SAFE_USER_PROJECTION)
+      .select('_id username')
       .lean();
     res.json(users);
   } catch (error) {
@@ -280,12 +300,21 @@ router.patch('/profile', protect, async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    if (req.body.username !== undefined && req.body.username !== user.username) {
-      const existing = await User.findOne({ username: req.body.username }).lean();
-      if (existing) {
-        return res.status(400).json({ message: 'Username is already taken' });
+    if (req.body?.username !== undefined) {
+      if (typeof req.body.username !== 'string') {
+        return res.status(400).json({ message: 'Invalid username' });
       }
-      user.username = req.body.username;
+      const nextUsername = req.body.username.trim();
+      if (!nextUsername || nextUsername.length > 40) {
+        return res.status(400).json({ message: 'Username must be 1 to 40 characters' });
+      }
+      if (nextUsername !== user.username) {
+        const existing = await User.findOne({ username: nextUsername }).lean();
+        if (existing) {
+          return res.status(400).json({ message: 'Username is already taken' });
+        }
+        user.username = nextUsername;
+      }
     }
 
     await user.save();
@@ -303,7 +332,14 @@ router.patch('/profile', protect, async (req, res) => {
 // No transaction — single document update.
 router.post('/change-password', protect, async (req, res) => {
   try {
-    const { currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body || {};
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword) {
+      return res.status(400).json({ message: 'Current and new password are required' });
+    }
+    if (newPassword.trim().length < 6) {
+      return res.status(400).json({ message: 'New password must be at least 6 characters' });
+    }
+
     const user = await User.findById(req.user._id);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -316,9 +352,14 @@ router.post('/change-password', protect, async (req, res) => {
 
     const salt = await bcrypt.genSalt(10);
     user.password = await bcrypt.hash(newPassword, salt);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
+    invalidateUserCache(user._id);
 
-    return res.status(200).json({ message: 'Password updated successfully' });
+    return res.status(200).json({
+      message: 'Password updated successfully',
+      token: generateToken(user),
+    });
   } catch (error) {
     return res.status(500).json({ message: 'Server error' });
   }
@@ -329,12 +370,18 @@ router.post('/change-password', protect, async (req, res) => {
 // No transaction — single document update.
 router.patch('/users/:id/status', protect, admin, async (req, res) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
     const user = await User.findById(req.params.id);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
     user.isActive = !user.isActive;
+    if (!user.isActive) {
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
+    }
     await user.save();
 
     // Clear cache so the next request re-checks isActive from the DB

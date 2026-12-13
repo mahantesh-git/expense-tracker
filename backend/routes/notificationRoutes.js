@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
 const { protect } = require('../middleware/auth');
 
@@ -17,7 +18,8 @@ router.get('/', protect, async (req, res) => {
       .lean(); // plain JS objects — no Mongoose hydration cost
     res.json(notifications);
   } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Get notifications error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 
@@ -34,31 +36,8 @@ router.get('/unread-count', protect, async (req, res) => {
     });
     res.json({ count });
   } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
-});
-
-// ─────────────────────────────────────────────
-// @route   PUT /api/notifications/:id/read
-// @desc    Mark a single notification as read
-// @access  Private
-// ─────────────────────────────────────────────
-router.put('/:id/read', protect, async (req, res) => {
-  try {
-    // findOneAndUpdate is a single atomic write — no need to fetch then save
-    const notification = await Notification.findOneAndUpdate(
-      { _id: req.params.id, recipient: req.user._id },
-      { $set: { read: true } },
-      { new: true, lean: true }
-    );
-
-    if (!notification) {
-      return res.status(404).json({ message: 'Notification not found' });
-    }
-
-    res.json(notification);
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Unread count error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 
@@ -75,7 +54,36 @@ router.put('/read-all', protect, async (req, res) => {
     );
     res.json({ message: 'All notifications marked as read' });
   } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Read all notifications error:', error.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// @route   PUT /api/notifications/:id/read
+// @desc    Mark a single notification as read
+// @access  Private
+// ─────────────────────────────────────────────
+router.put('/:id/read', protect, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid notification ID' });
+    }
+    // findOneAndUpdate is a single atomic write — no need to fetch then save
+    const notification = await Notification.findOneAndUpdate(
+      { _id: req.params.id, recipient: req.user._id },
+      { $set: { read: true } },
+      { new: true, lean: true }
+    );
+
+    if (!notification) {
+      return res.status(404).json({ message: 'Notification not found' });
+    }
+
+    res.json(notification);
+  } catch (error) {
+    console.error('Read notification error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 

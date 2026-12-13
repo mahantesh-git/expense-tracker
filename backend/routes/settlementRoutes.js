@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const Settlement = require('../models/Settlement');
 const { protect, admin } = require('../middleware/auth');
 const { sendEmail } = require('../utils/sendEmail');
 const User = require('../models/User');
-const { parseLimit, buildCursorFilter } = require('../services/ledgerSummary');
+const { round2, parseLimit, buildCursorFilter } = require('../services/ledgerSummary');
 
 // @route   POST /api/settlements
 // @desc    Record a settlement (payment)
@@ -12,13 +13,29 @@ const { parseLimit, buildCursorFilter } = require('../services/ledgerSummary');
 // No transaction needed — single document write is already atomic.
 router.post('/', protect, admin, async (req, res) => {
   try {
-    const { payer, receiver, amount, description } = req.body;
+    const { payer, receiver, amount, description } = req.body || {};
+    const parsedAmount = round2(amount);
+
+    if (!mongoose.isValidObjectId(payer) || !mongoose.isValidObjectId(receiver)) {
+      return res.status(400).json({ message: 'Valid payer and receiver IDs are required' });
+    }
+    if (String(payer) === String(receiver)) {
+      return res.status(400).json({ message: 'Payer and receiver cannot be the same user' });
+    }
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ message: 'Settlement amount must be greater than zero' });
+    }
+
+    const cleanDescription =
+      typeof description === 'string' && description.trim()
+        ? description.trim()
+        : 'Net balance settlement';
 
     const settlement = await Settlement.create({
       payer,
       receiver,
-      amount,
-      description: description || 'Net balance settlement'
+      amount: parsedAmount,
+      description: cleanDescription
     });
 
     res.status(201).json(settlement);
@@ -31,8 +48,8 @@ router.post('/', protect, admin, async (req, res) => {
       ]);
 
       if (payerUser?.email) {
-        const descText = description ? ` for: "${description}"` : '';
-        const message = `Hello ${payerUser.username},\n\nYour payment of ₹${amount} to ${receiverUser?.username ?? 'the receiver'}${descText} has been successfully recorded and resolved by the admin.\n\nThank you!`;
+        const descText = cleanDescription ? ` for: "${cleanDescription}"` : '';
+        const message = `Hello ${payerUser.username},\n\nYour payment of ₹${parsedAmount.toFixed(2)} to ${receiverUser?.username ?? 'the receiver'}${descText} has been successfully recorded and resolved by the admin.\n\nThank you!`;
 
         sendEmail({ email: payerUser.email, subject: 'Payment Resolved Confirmation', message })
           .then(() => console.log(`Settlement email sent to ${payerUser.email}`))
@@ -42,7 +59,8 @@ router.post('/', protect, admin, async (req, res) => {
       console.error('Failed to prepare settlement email:', emailError);
     }
   } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Create settlement error:', error.message);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 

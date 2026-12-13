@@ -7,9 +7,12 @@ const helmet = require('helmet');
 const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const User = require('./models/User');
-const { protect } = require('./middleware/auth');
+const { protect, getJwtSecret } = require('./middleware/auth');
 
 dotenv.config();
+
+// Fail fast if JWT_SECRET is missing or left as a trivial placeholder
+getJwtSecret();
 
 const app = express();
 
@@ -18,21 +21,22 @@ app.set('trust proxy', 1);
 app.use(helmet()); // Sets security headers
 app.use(compression()); // Gzip compress responses
 
-// Configure CORS for production
+// Configure strict CORS origin allowlist (never allow wildcard subdomains with credentials)
+const extraCorsOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const allowedOrigins = [
   'http://localhost:5173',
   'http://localhost:3000',
-  'http://10.183.144.125:5173',
-  process.env.FRONTEND_URL
+  process.env.FRONTEND_URL,
+  ...extraCorsOrigins,
 ].filter(Boolean);
 
 app.use(cors({
   origin: function (origin, callback) {
-    if (
-      !origin ||
-      allowedOrigins.includes(origin) ||
-      (origin && origin.endsWith('.onrender.com')) // Automatically allow Render deployments
-    ) {
+    if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));
@@ -41,15 +45,28 @@ app.use(cors({
   credentials: true
 }));
 
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 
-// Rate Limiting (Prevent abuse on auth routes)
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per `window` (here, per 15 minutes)
-  message: 'Too many auth requests from this IP, please try again after 15 minutes'
+// Rate Limiting
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: { message: 'Too many login attempts. Please try again after 15 minutes.' }
 });
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  message: { message: 'Too many auth requests from this IP, please try again after 15 minutes.' }
+});
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  message: { message: 'Too many requests, please slow down.' }
+});
+app.use('/api/auth/login', loginLimiter);
+app.use('/api/auth/change-password', loginLimiter);
 app.use('/api/auth', authLimiter);
+app.use('/api', apiLimiter);
 
 // Routes
 app.use('/api/auth', require('./routes/authRoutes'));
@@ -88,6 +105,9 @@ mongoose.connect(MONGODB_URI)
     // Auto-create default admin if no users exist
     const userCount = await User.countDocuments();
     if (userCount === 0) {
+      if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.trim().length < 6) {
+        throw new Error('ADMIN_PASSWORD must be configured (min 6 chars) before bootstrapping initial admin user');
+      }
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(process.env.ADMIN_PASSWORD, salt);
       await User.create({
@@ -96,7 +116,7 @@ mongoose.connect(MONGODB_URI)
         password: hashedPassword,
         role: 'admin'
       });
-      console.log('Default admin user created. Username: admin, Password: admin123');
+      console.log('Initial admin user created (username: admin).');
     }
 
     const server = app.listen(PORT, '0.0.0.0', () => {
